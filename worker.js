@@ -17,27 +17,28 @@ function onProgress(p) {
   post('progress', { loaded, total, percent: (loaded / total) * 100 });
 }
 
-async function load() {
-  // Prefer WebGPU (fp32), fall back to WebAssembly (quantized q8) if unavailable or it fails.
-  const attempts = [];
-  if (self.navigator?.gpu) attempts.push({ device: 'webgpu', dtype: 'fp32' });
-  attempts.push({ device: 'wasm', dtype: 'q8' });
+async function pickDevice() {
+  // Probe WebGPU first; if no adapter, never touch the WebGPU backend at all.
+  if (!self.navigator?.gpu) return 'wasm';
+  try { return (await navigator.gpu.requestAdapter()) ? 'webgpu' : 'wasm'; } catch { return 'wasm'; }
+}
 
-  let lastErr;
-  for (const opt of attempts) {
-    try {
-      files.clear();
-      post('status', { message: `Downloading model (${opt.device})…` });
-      tts = await KokoroTTS.from_pretrained(MODEL_ID, { ...opt, progress_callback: onProgress });
-      post('device', { device: opt.device === 'webgpu' ? 'WebGPU' : 'WebAssembly' });
-      post('ready');
-      return;
-    } catch (err) {
-      lastErr = err; tts = null;
-      console.warn(`Backend ${opt.device} failed:`, err);
-    }
+async function load(forceWasm) {
+  const device = forceWasm ? 'wasm' : await pickDevice();
+  const dtype = device === 'webgpu' ? 'fp32' : 'q8';
+  try {
+    files.clear();
+    post('status', { message: `Downloading model (${device})…` });
+    tts = await KokoroTTS.from_pretrained(MODEL_ID, { device, dtype, progress_callback: onProgress });
+    post('device', { device: device === 'webgpu' ? 'WebGPU' : 'WebAssembly' });
+    post('ready');
+  } catch (err) {
+    tts = null;
+    console.warn(`Backend ${device} failed:`, err);
+    // A failed WebGPU init can poison this worker, so ask the page for a fresh one running WASM.
+    if (device === 'webgpu') { post('retry-wasm'); return; }
+    post('error', { message: `Could not load the model: ${err?.message || err}` });
   }
-  post('error', { message: `Could not load the model: ${lastErr?.message || lastErr}. Check your connection and that WebAssembly is supported.` });
 }
 
 // Kokoro handles ~500 tokens per pass, so split long text into sentence chunks and join the audio.
@@ -70,7 +71,7 @@ async function generate({ text, voice, speed }) {
 
 self.onmessage = async ({ data }) => {
   try {
-    if (data.type === 'load') await load();
+    if (data.type === 'load') await load(data.forceWasm);
     else if (data.type === 'generate') await generate(data);
   } catch (err) {
     post('error', { message: `Generation failed: ${err?.message || err}` });
