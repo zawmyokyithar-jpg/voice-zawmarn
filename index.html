@@ -1,80 +1,67 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="my">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Local Voice – in-browser text to speech</title>
+  <title>မြန်မာ အသံထုတ်စက်</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-  <style>
-    body { font-family: Inter, system-ui, sans-serif; }
-    .display { font-family: Fraunces, Georgia, serif; }
-    input[type=range] { accent-color: #1f3a5f; }
-  </style>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Myanmar:wght@400;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>body{font-family:Inter,'Noto Sans Myanmar',system-ui,sans-serif} textarea{font-family:'Noto Sans Myanmar',Inter,sans-serif;line-height:1.8} input[type=range]{accent-color:#1f3a5f}</style>
 </head>
 <body class="min-h-screen bg-stone-100 text-slate-800">
-  <main class="mx-auto max-w-2xl px-4 py-10">
-    <header class="mb-6">
-      <h1 class="display text-3xl text-slate-900">Local Voice</h1>
-      <p class="mt-1 text-sm text-slate-600">Type text, hear it spoken. The model runs entirely in your browser; nothing is sent to a server.</p>
-    </header>
+<main class="mx-auto max-w-2xl px-4 py-8">
+  <h1 class="text-2xl font-semibold text-slate-900">မြန်မာ အသံထုတ်စက်</h1>
+  <p class="mt-1 text-sm text-slate-600">စာရိုက်ပြီး မြန်မာအသံနဲ့ ဖတ်ခိုင်းပါ။ အားလုံး ဖုန်းထဲမှာပဲ လုပ်ပါတယ်။</p>
 
-    <!-- Model status -->
-    <section class="mb-4 rounded-lg border border-stone-300 bg-white p-4">
-      <div class="flex items-center justify-between text-sm">
-        <span id="status" class="font-medium">Starting…</span>
-        <span id="device" class="text-slate-500"></span>
-      </div>
-      <div class="mt-2 h-2 overflow-hidden rounded-full bg-stone-200" role="progressbar" aria-label="Model download progress">
-        <div id="bar" class="h-full w-0 bg-amber-500 transition-[width] duration-200"></div>
-      </div>
-      <p id="detail" class="mt-1 text-xs text-slate-500"></p>
-    </section>
+  <fieldset class="mt-5 grid grid-cols-2 gap-2 text-sm">
+    <label class="cursor-pointer rounded-md border border-stone-300 bg-white p-3 has-[:checked]:border-slate-800 has-[:checked]:ring-1 has-[:checked]:ring-slate-800">
+      <input type="radio" name="engine" value="device" class="mr-1" checked> <b>ဖုန်း voice</b>
+      <span class="block text-xs text-slate-500">မြန်ပြီး download မလို</span>
+    </label>
+    <label class="cursor-pointer rounded-md border border-stone-300 bg-white p-3 has-[:checked]:border-slate-800 has-[:checked]:ring-1 has-[:checked]:ring-slate-800">
+      <input type="radio" name="engine" value="model" class="mr-1"> <b>MMS model</b>
+      <span class="block text-xs text-slate-500">WAV သိမ်းလို့ရ</span>
+    </label>
+  </fieldset>
 
-    <!-- Error -->
-    <div id="error" class="mb-4 hidden rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-800" role="alert"></div>
+  <div id="error" class="mt-4 hidden rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert"></div>
 
-    <!-- Input -->
-    <section class="rounded-lg border border-stone-300 bg-white p-4">
-      <label for="text" class="mb-1 block text-sm font-medium">Text</label>
-      <textarea id="text" rows="6" maxlength="5000"
-        class="w-full rounded-md border border-stone-300 p-3 text-sm focus:border-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-300"
-        placeholder="Type or paste something to read aloud.">Hello! This voice was generated entirely inside your browser, with no server involved.</textarea>
+  <section id="devicePanel" class="mt-4 rounded-lg border border-stone-300 bg-white p-4 text-sm">
+    <label for="voice" class="mb-1 block font-medium">ဖုန်းထဲက မြန်မာ voice</label>
+    <select id="voice" class="w-full rounded-md border border-stone-300 bg-white p-2"></select>
+    <p id="voiceNote" class="mt-2 text-xs text-slate-500"></p>
+  </section>
 
-      <div class="mt-4 grid gap-4 sm:grid-cols-2">
-        <div>
-          <label for="voice" class="mb-1 block text-sm font-medium">Voice</label>
-          <select id="voice" class="w-full rounded-md border border-stone-300 bg-white p-2 text-sm">
-            <option value="af_heart">Heart (US, female)</option>
-            <option value="af_bella">Bella (US, female)</option>
-            <option value="am_michael">Michael (US, male)</option>
-            <option value="bf_emma">Emma (UK, female)</option>
-            <option value="bm_george">George (UK, male)</option>
-          </select>
-        </div>
-        <div>
-          <label for="speed" class="mb-1 block text-sm font-medium">Speed <span id="speedVal" class="text-slate-500">1.0×</span></label>
-          <input id="speed" type="range" min="0.5" max="2" step="0.1" value="1" class="w-full">
-        </div>
-      </div>
+  <section id="modelPanel" class="mt-4 hidden rounded-lg border border-stone-300 bg-white p-4 text-sm">
+    <label for="modelId" class="mb-1 block font-medium">Model repo (Hugging Face)</label>
+    <input id="modelId" class="w-full rounded-md border border-stone-300 p-2" placeholder="username/mms-tts-mya-onnx" autocapitalize="none" spellcheck="false">
+    <div class="mt-3 flex gap-2">
+      <select id="dtype" class="rounded-md border border-stone-300 bg-white p-2">
+        <option value="q8">Quantized (သေး၊ မြန်)</option>
+        <option value="fp32">Full (အရည်အသွေးကောင်း)</option>
+      </select>
+      <button id="load" class="flex-1 rounded-md bg-slate-800 px-3 py-2 font-semibold text-white disabled:bg-slate-400">Model ဖွင့်မယ်</button>
+    </div>
+    <div class="mt-3 h-2 overflow-hidden rounded-full bg-stone-200"><div id="bar" class="h-full w-0 bg-amber-500 transition-[width]"></div></div>
+    <p id="status" class="mt-1 text-xs text-slate-500">Model မဖွင့်သေးပါ။ convert_mms.py နဲ့ ONNX ပြောင်းပြီး repo နာမည်ထည့်ပါ။</p>
+  </section>
 
-      <button id="generate" disabled
-        class="mt-5 w-full rounded-md bg-slate-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-400">
-        Generate voice
-      </button>
-    </section>
+  <section class="mt-4 rounded-lg border border-stone-300 bg-white p-4">
+    <label for="text" class="mb-1 block text-sm font-medium">စာသား</label>
+    <textarea id="text" rows="5" class="w-full rounded-md border border-stone-300 p-3 text-base focus:border-slate-700 focus:outline-none">မင်္ဂလာပါ။ ဒီအသံကို ဖုန်းထဲမှာပဲ ဖန်တီးထားတာပါ။</textarea>
+    <label for="speed" class="mt-3 block text-sm font-medium">အမြန်နှုန်း <span id="speedVal" class="text-slate-500">1.0×</span></label>
+    <input id="speed" type="range" min="0.5" max="1.5" step="0.1" value="1" class="w-full">
+    <button id="speak" class="mt-4 w-full rounded-md bg-slate-800 px-4 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-400">အသံထုတ်မယ်</button>
+  </section>
 
-    <!-- Output -->
-    <section id="output" class="mt-4 hidden rounded-lg border border-stone-300 bg-white p-4">
-      <audio id="player" controls class="w-full"></audio>
-      <div class="mt-3 flex items-center justify-between text-xs text-slate-500">
-        <span id="meta"></span>
-        <a id="download" class="rounded-md border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-stone-100" download="speech.wav" href="#">Download WAV</a>
-      </div>
-    </section>
-  </main>
-
-  <script type="module" src="main.js"></script>
+  <section id="output" class="mt-4 hidden rounded-lg border border-stone-300 bg-white p-4">
+    <audio id="player" controls class="w-full"></audio>
+    <div class="mt-3 flex items-center justify-between text-xs text-slate-500">
+      <span id="meta"></span>
+      <a id="download" download="burmese-speech.wav" href="#" class="rounded-md border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-800">WAV သိမ်းမယ်</a>
+    </div>
+  </section>
+</main>
+<script type="module" src="main.js"></script>
 </body>
 </html>
-
