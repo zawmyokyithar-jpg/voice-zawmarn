@@ -1,104 +1,94 @@
-// main.js — UI thread. Talks to worker.js; never runs inference itself.
 const $ = (id) => document.getElementById(id);
-const els = {
-  status: $('status'), device: $('device'), bar: $('bar'), detail: $('detail'), error: $('error'),
-  text: $('text'), voice: $('voice'), speed: $('speed'), speedVal: $('speedVal'),
-  generate: $('generate'), output: $('output'), player: $('player'), meta: $('meta'), download: $('download'),
+const el = Object.fromEntries(['error','devicePanel','modelPanel','voice','voiceNote','modelId','dtype','load','bar','status','text','speed','speedVal','speak','output','player','meta','download'].map(i => [i, $(i)]));
+let engine = 'device', worker = null, modelReady = false, busy = false, url = null, t0 = 0;
+
+const showError = (m) => { el.error.textContent = m; el.error.classList.remove('hidden'); };
+const clearError = () => el.error.classList.add('hidden');
+
+function refreshButtons() {
+  el.speak.disabled = busy || (engine === 'model' ? !modelReady : !el.voice.options.length || el.voice.value === '');
+  el.load.disabled = busy || (worker && !modelReady && el.load.dataset.loading === '1');
+}
+
+/* ---------- Engine 1: the phone's own voices (Web Speech API) ---------- */
+function loadVoices() {
+  const mine = speechSynthesis.getVoices().filter(v => /^(my|mya|bur)/i.test(v.lang));
+  el.voice.innerHTML = mine.map(v => `<option value="${v.voiceURI}">${v.name} (${v.lang})</option>`).join('');
+  el.voiceNote.textContent = mine.length
+    ? 'ဒီ engine က WAV ဖိုင် မထုတ်ပေးနိုင်ပါ (အသံကို တိုက်ရိုက်ပဲ ဖွင့်ပေးပါတယ်)။'
+    : 'မြန်မာ voice မတွေ့ပါ။ Android: Settings → Google Text-to-speech → Install voice data → Myanmar ကို ထည့်ပါ။ ပြီးရင် page ကို refresh လုပ်ပါ၊ ဒါမှမဟုတ် MMS model ကို သုံးပါ။';
+  refreshButtons();
+}
+if ('speechSynthesis' in window) { speechSynthesis.onvoiceschanged = loadVoices; loadVoices(); }
+else el.voiceNote.textContent = 'ဒီ browser မှာ speech synthesis မရှိပါ။ MMS model ကို သုံးပါ။';
+
+function speakOnDevice() {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(el.text.value.trim());
+  const v = speechSynthesis.getVoices().find(x => x.voiceURI === el.voice.value);
+  if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'my-MM';
+  u.rate = Number(el.speed.value);
+  u.onend = () => { busy = false; el.speak.textContent = 'အသံထုတ်မယ်'; refreshButtons(); };
+  u.onerror = (e) => { busy = false; el.speak.textContent = 'အသံထုတ်မယ်'; showError(`Voice error: ${e.error}`); refreshButtons(); };
+  speechSynthesis.speak(u);
+}
+
+/* ---------- Engine 2: MMS-TTS model in a worker ---------- */
+function floatToWavBlob(samples, sr) {
+  const n = samples.length, v = new DataView(new ArrayBuffer(44 + n * 2));
+  const s = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  s(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); s(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0, o = 44; i < n; i++, o += 2) { const x = Math.max(-1, Math.min(1, samples[i])); v.setInt16(o, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+  return new Blob([v.buffer], { type: 'audio/wav' });
+}
+
+function startWorker() {
+  if (worker) return;
+  try { worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); }
+  catch { showError('Worker မစနိုင်ပါ။ http/https နဲ့ ဖွင့်ပါ။'); return; }
+  worker.onerror = (e) => { showError(`Worker error: ${e.message || 'worker.js ကို မဖွင့်နိုင်ပါ'}`); el.load.dataset.loading = '0'; refreshButtons(); };
+  worker.onmessage = ({ data: m }) => {
+    if (m.type === 'status') el.status.textContent = m.message;
+    else if (m.type === 'progress') { el.bar.style.width = `${m.percent}%`; el.status.textContent = `${(m.loaded / 1e6).toFixed(1)} / ${(m.total / 1e6).toFixed(1)} MB`; }
+    else if (m.type === 'ready') { modelReady = true; el.load.dataset.loading = '0'; el.bar.style.width = '100%'; el.status.textContent = 'Model အဆင်သင့်ပါ'; refreshButtons(); }
+    else if (m.type === 'audio') {
+      if (url) URL.revokeObjectURL(url);
+      url = URL.createObjectURL(floatToWavBlob(m.samples, m.sampleRate));
+      el.player.src = url; el.download.href = url;
+      el.player.playbackRate = Number(el.speed.value);
+      el.meta.textContent = `${(m.samples.length / m.sampleRate).toFixed(1)} စက္ကန့် · ${((performance.now() - t0) / 1000).toFixed(1)} စက္ကန့်နဲ့ ထုတ်ပြီး`;
+      el.output.classList.remove('hidden'); el.player.play().catch(() => {});
+      busy = false; el.speak.textContent = 'အသံထုတ်မယ်'; el.status.textContent = 'Model အဆင်သင့်ပါ'; refreshButtons();
+    } else if (m.type === 'error') {
+      showError(m.message); busy = false; el.load.dataset.loading = '0';
+      el.speak.textContent = 'အသံထုတ်မယ်'; refreshButtons();
+    }
+  };
+}
+
+el.load.onclick = () => {
+  const id = el.modelId.value.trim();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(id)) return showError('Repo နာမည်ကို "username/repo-name" ပုံစံနဲ့ ထည့်ပါ။');
+  clearError(); localStorage.setItem('mya-model-id', id);
+  modelReady = false; el.load.dataset.loading = '1'; startWorker(); refreshButtons();
+  worker?.postMessage({ type: 'load', modelId: id, dtype: el.dtype.value });
 };
 
-let worker = null, ready = false, busy = false, currentUrl = null, t0 = 0;
+el.speak.onclick = () => {
+  const text = el.text.value.trim();
+  if (!text) return showError('စာသား အရင်ရိုက်ပါ။');
+  clearError(); busy = true; t0 = performance.now(); el.speak.textContent = 'ထုတ်နေပါတယ်…'; refreshButtons();
+  if (engine === 'device') speakOnDevice(); else worker.postMessage({ type: 'generate', text });
+};
 
-function showError(msg) { els.error.textContent = msg; els.error.classList.remove('hidden'); }
-function clearError() { els.error.classList.add('hidden'); }
-function setProgress(pct) { els.bar.style.width = `${Math.max(0, Math.min(100, pct))}%`; }
-function updateButton() { els.generate.disabled = !ready || busy; }
-
-/** Float32Array PCM (-1..1) -> 16-bit mono WAV Blob, written with DataView. */
-function floatToWavBlob(samples, sampleRate) {
-  const bytesPerSample = 2, dataSize = samples.length * bytesPerSample;
-  const buf = new ArrayBuffer(44 + dataSize);
-  const v = new DataView(buf);
-  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-  str(0, 'RIFF'); v.setUint32(4, 36 + dataSize, true); str(8, 'WAVE');
-  str(12, 'fmt '); v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true);                       // PCM
-  v.setUint16(22, 1, true);                       // mono
-  v.setUint32(24, sampleRate, true);
-  v.setUint32(28, sampleRate * bytesPerSample, true);
-  v.setUint16(32, bytesPerSample, true);
-  v.setUint16(34, 16, true);                      // bits per sample
-  str(36, 'data'); v.setUint32(40, dataSize, true);
-  for (let i = 0, o = 44; i < samples.length; i++, o += 2) {
-    const s = Math.max(-1, Math.min(1, samples[i]));
-    v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-  }
-  return new Blob([buf], { type: 'audio/wav' });
-}
-
-function onMessage({ data: m }) {
-  switch (m.type) {
-    case 'status':
-      els.status.textContent = m.message; break;
-    case 'device':
-      els.device.textContent = `Backend: ${m.device}`; break;
-    case 'progress':
-      setProgress(m.percent);
-      els.detail.textContent = `${(m.loaded / 1e6).toFixed(1)} / ${(m.total / 1e6).toFixed(1)} MB`;
-      break;
-    case 'retry-wasm':
-      worker.terminate(); setProgress(0); els.detail.textContent = '';
-      els.status.textContent = 'WebGPU unavailable, switching to WebAssembly…';
-      startWorker(true); break;
-    case 'ready':
-      ready = true; setProgress(100);
-      els.status.textContent = 'Model ready';
-      els.detail.textContent = 'Cached in your browser after the first download.';
-      updateButton(); break;
-    case 'audio': {
-      const blob = floatToWavBlob(m.samples, m.sampleRate);
-      if (currentUrl) URL.revokeObjectURL(currentUrl);
-      currentUrl = URL.createObjectURL(blob);
-      els.player.src = currentUrl;
-      els.download.href = currentUrl;
-      els.meta.textContent = `${(m.samples.length / m.sampleRate).toFixed(1)} s of audio · generated in ${((performance.now() - t0) / 1000).toFixed(1)} s`;
-      els.output.classList.remove('hidden');
-      els.player.play().catch(() => {});          // autoplay may be blocked; controls still work
-      busy = false; els.generate.textContent = 'Generate voice'; els.status.textContent = 'Model ready';
-      updateButton(); break;
-    }
-    case 'error':
-      showError(m.message);
-      busy = false; els.generate.textContent = 'Generate voice';
-      els.status.textContent = ready ? 'Model ready' : 'Model failed to load';
-      updateButton(); break;
-  }
-}
-
-function startWorker(forceWasm = false) {
-  try {
-    worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-  } catch (e) {
-    showError('Could not start the worker. Serve this folder over http (for example "npx serve" or "python -m http.server") instead of opening the file directly.');
-    els.status.textContent = 'Unavailable'; return;
-  }
-  worker.onmessage = onMessage;
-  worker.onerror = (e) => {
-    showError(`Worker error: ${e.message || 'failed to load worker.js. Serve this folder over http and check your connection.'}`);
-    els.status.textContent = 'Model failed to load';
-  };
-  worker.postMessage({ type: 'load', forceWasm });
-}
-
-els.speed.addEventListener('input', () => { els.speedVal.textContent = `${Number(els.speed.value).toFixed(1)}×`; });
-
-els.generate.addEventListener('click', () => {
-  const text = els.text.value.trim();
-  if (!text) { showError('Enter some text first.'); return; }
-  clearError();
-  busy = true; t0 = performance.now();
-  els.generate.textContent = 'Generating…'; els.status.textContent = 'Generating speech…';
-  updateButton();
-  worker.postMessage({ type: 'generate', text, voice: els.voice.value, speed: Number(els.speed.value) });
+document.querySelectorAll('input[name=engine]').forEach(r => r.onchange = () => {
+  engine = r.value; clearError();
+  el.devicePanel.classList.toggle('hidden', engine !== 'device');
+  el.modelPanel.classList.toggle('hidden', engine !== 'model');
+  speechSynthesis?.cancel(); refreshButtons();
 });
-
-startWorker();
+el.speed.oninput = () => { el.speedVal.textContent = `${Number(el.speed.value).toFixed(1)}×`; el.player.playbackRate = Number(el.speed.value); };
+try { el.modelId.value = localStorage.getItem('mya-model-id') || ''; } catch {}
+refreshButtons();
