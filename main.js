@@ -23,7 +23,18 @@ worker.onmessage = (e) => {
   pending.delete(m.id);
   m.type === 'error' ? p.reject(new Error(m.message)) : p.resolve(m);
 };
-worker.onerror = (e) => console.error('Worker error:', e.message);
+worker.onerror = (e) => {
+  console.error('Worker error:', e);
+  const msg = 'Worker စတင်မရပါ: ' + (e.message || 'မသိသော error') + ' — http(s)/localhost မှ ဖွင့်ထားရမည်၊ file:// မရပါ။';
+  showErr(msg);
+  for (const [, p] of pending) p.reject(new Error(msg));
+  pending.clear(); busy = false; $('#btnGen').disabled = false; $('#btnGen').textContent = 'အသံထုတ်မည်';
+};
+function showErr(t) { const s = $('#modelStatus'); s.textContent = '⚠ ' + t; s.className = 'text-sm text-red-300 bg-red-500/10 border border-red-400/30 rounded-lg p-2 mt-2 break-words'; }
+function clearErr() { $('#modelStatus').className = 'text-sm text-slate-300 mt-2 break-words'; }
+
+const DEFAULT_MYA = 'https://huggingface.co/willwade/mms-tts-multilingual-models-onnx/resolve/main/mya';
+const SAMPLE_TEXT = 'မြန်မာစကားပြောကို ဇော်မာန်က ဖန်တီးပေးထားပါတယ်';
 
 // ------------------------------------------------------------------ settings (localStorage)
 const store = {
@@ -32,7 +43,7 @@ const store = {
 };
 function getConfig() {
   return {
-    myaModel: $('#mMya').value.trim(),
+    myaBase: $('#mMya').value.trim() || DEFAULT_MYA,
     kokoroModel: $('#mKokoro').value.trim() || 'onnx-community/Kokoro-82M-v1.0-ONNX',
     sttModel: $('#mStt').value.trim() || 'onnx-community/whisper-base',
     sttLang: 'burmese',
@@ -83,8 +94,8 @@ function renderVoices() {
 // ------------------------------------------------------------------ progress / status UI
 let activeBar = $('#progBar'), activeStatus = $('#modelStatus');
 listeners.progress.push((m) => {
-  activeBar.style.width = Math.min(100, m.progress).toFixed(0) + '%';
-  activeStatus.textContent = `ဒေါင်းလုပ် ${m.stage}: ${m.file.split('/').pop()} ${m.progress.toFixed(0)}%`;
+  if (m.progress) activeBar.style.width = Math.min(100, m.progress).toFixed(0) + '%';
+  activeStatus.textContent = `ဒေါင်းလုပ် ${m.stage}: ${m.file.split('/').pop()} ` + (m.progress ? m.progress.toFixed(0) + '%' : '') + (m.mb ? ` (${m.mb.toFixed(0)} MB)` : '');
 });
 listeners.status.push((m) => { activeStatus.textContent = m.text; });
 listeners['gen-progress'].push((m) => {
@@ -123,11 +134,11 @@ $$('[data-pause]').forEach(b => b.addEventListener('click', () => {
 // dictionary + model settings
 $('#dict').value = store.get('dict', '');
 $('#dict').addEventListener('input', () => store.set('dict', $('#dict').value));
-$('#mMya').value = store.get('mMya', '');
+$('#mMya').value = store.get('mMyaBase', DEFAULT_MYA);
 $('#mKokoro').value = store.get('mKokoro', 'onnx-community/Kokoro-82M-v1.0-ONNX');
 $('#mStt').value = store.get('mStt', 'onnx-community/whisper-base');
 $('#btnSaveCfg').addEventListener('click', () => {
-  store.set('mMya', $('#mMya').value.trim()); store.set('mKokoro', $('#mKokoro').value.trim()); store.set('mStt', $('#mStt').value.trim());
+  store.set('mMyaBase', $('#mMya').value.trim()); store.set('mKokoro', $('#mKokoro').value.trim()); store.set('mStt', $('#mStt').value.trim());
   $('#modelStatus').textContent = 'Model settings သိမ်းပြီးပါပြီ။';
 });
 
@@ -188,30 +199,41 @@ function showOutput(blob) {
 let busy = false;
 $('#btnGen').addEventListener('click', async () => {
   if (busy) return;
-  if (!textEl.value.trim()) { $('#modelStatus').textContent = 'စာအရင်ရိုက်ထည့်ပါ။'; return; }
-  busy = true; $('#btnGen').disabled = true; useUi('#progBar', '#modelStatus');
+  clearErr();
+  if (!textEl.value.trim()) { showErr('စာအရင်ရိုက်ထည့်ပါ။'); return; }
+  busy = true; $('#btnGen').disabled = true; $('#btnGen').textContent = '⏳ လုပ်နေသည်…';
+  useUi('#progBar', '#modelStatus'); $('#modelStatus').textContent = 'စတင်နေသည်… (ပထမအကြိမ် မော်ဒယ်ဒေါင်းလုပ်ကြောင့် ကြာနိုင်သည်)';
   try {
     const r = await call('tts', { segments: buildSegments(), speed: Number(speed.value), dict: $('#dict').value, config: getConfig() });
     showOutput(new Blob([r.wav], { type: 'audio/wav' }));
-    $('#progBar').style.width = '100%';
-  } catch (err) {
-    $('#modelStatus').textContent = '⚠ ' + err.message; $('#progBar').style.width = '0%';
-  } finally { busy = false; $('#btnGen').disabled = false; refreshCacheInfo(); }
+    $('#progBar').style.width = '100%'; $('#modelStatus').textContent = 'ပြီးပါပြီ ✔';
+  } catch (err) { showErr(err.message); $('#progBar').style.width = '0%'; }
+  finally { busy = false; $('#btnGen').disabled = false; $('#btnGen').textContent = 'အသံထုတ်မည်'; refreshCacheInfo(); }
 });
 
+// ---- voice samples: "မြန်မာစကားပြောကို ဇော်မာန်က ဖန်တီးပေးထားပါတယ်" (generated once, then cached for offline replay)
+const sampleKey = (v) => `/zmv-sample/${v.id}?m=${encodeURIComponent(getConfig().myaBase)}`;
+async function getSample(v) {
+  const cache = await caches.open('zmv-samples');
+  const hit = await cache.match(sampleKey(v));
+  if (hit) return hit.blob();
+  const r = await call('tts', { segments: [{ text: SAMPLE_TEXT, voice: v }], speed: 1, dict: $('#dict').value, config: getConfig() });
+  const blob = new Blob([r.wav], { type: 'audio/wav' });
+  await cache.put(sampleKey(v), new Response(blob, { headers: { 'content-type': 'audio/wav' } }));
+  return blob;
+}
 let previewAudio = null;
 async function preview(v, btn) {
   if (busy) return;
-  busy = true; btn.disabled = true; useUi('#progBar', '#modelStatus');
+  clearErr(); busy = true; btn.disabled = true; btn.textContent = '⏳';
+  useUi('#progBar', '#modelStatus'); $('#modelStatus').textContent = 'နမူနာအသံ ပြင်ဆင်နေသည်…';
   try {
-    const r = await call('tts', {
-      segments: [{ text: 'မင်္ဂလာပါ။ ဒီအသံကို နားထောင်ကြည့်ပါ။', voice: v }], speed: 1, dict: $('#dict').value, config: getConfig(),
-    });
+    const blob = await getSample(v);
     if (previewAudio) previewAudio.pause();
-    previewAudio = new Audio(URL.createObjectURL(new Blob([r.wav], { type: 'audio/wav' })));
-    previewAudio.play();
-  } catch (err) { $('#modelStatus').textContent = '⚠ ' + err.message; }
-  finally { busy = false; btn.disabled = false; refreshCacheInfo(); }
+    previewAudio = new Audio(URL.createObjectURL(blob)); previewAudio.play();
+    $('#modelStatus').textContent = 'ပြီးပါပြီ ✔';
+  } catch (err) { showErr(err.message); }
+  finally { busy = false; btn.disabled = false; btn.textContent = '▶'; refreshCacheInfo(); }
 }
 
 function download(blob, name) {
@@ -340,7 +362,9 @@ $('#btnClearCache').addEventListener('click', async () => {
   if (!confirm('ဒေါင်းလုပ်လုပ်ထားသော မော်ဒယ်အားလုံး ဖျက်မလား? နောက်တစ်ခါသုံးလျှင် ပြန်ဒေါင်းရပါမည်။')) return;
   try {
     await call('reset');
-    if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+    if (window.caches) for (const k of await caches.keys()) if (!k.startsWith('zmv-shell')) await caches.delete(k);
+    store.set('offlineReady', '');
+    updateBadge();
     if (indexedDB.databases) for (const db of await indexedDB.databases()) if (db.name && /transformers|onnx|kokoro/i.test(db.name)) indexedDB.deleteDatabase(db.name);
     $('#cacheInfo').textContent = 'ရှင်းပြီးပါပြီ ✔';
   } catch (e) { $('#cacheInfo').textContent = '⚠ ' + e.message; }
@@ -350,3 +374,39 @@ $('#btnClearCache').addEventListener('click', async () => {
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 renderVoices();
 refreshCacheInfo();
+
+
+// ------------------------------------------------------------------ offline preparation
+function updateBadge() {
+  const b = $('#offlineBadge');
+  const ready = store.get('offlineReady', '') === '1';
+  b.textContent = ready ? '● 100% Client-Side · Offline Ready ✔' : '● 100% Client-Side · Offline: မပြင်ဆင်ရသေး';
+  b.className = 'text-xs px-3 py-1 rounded-full border ' + (ready ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300' : 'border-amber-400/40 bg-amber-400/10 text-amber-300');
+}
+$('#btnPrepare').addEventListener('click', async () => {
+  if (busy) return;
+  if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) {
+    $('#prepStatus').textContent = '⚠ စာမျက်နှာကို တစ်ကြိမ် Refresh လုပ်ပြီးမှ ပြန်နှိပ်ပါ (offline စနစ် စတင်ရန်လိုသည်)။'; return;
+  }
+  busy = true; $('#btnPrepare').disabled = true;
+  useUi('#prepBar', '#prepStatus');
+  try {
+    const what = { mya: $('#pMya').checked, kokoro: $('#pKokoro').checked, stt: $('#pStt').checked };
+    await call('prepare', { what, config: getConfig() });
+    if (what.mya) {
+      let i = 0;
+      for (const v of VOICES) {
+        $('#prepStatus').textContent = `voice နမူနာ ဖန်တီးနေသည် ${++i}/${VOICES.length}…`;
+        $('#prepBar').style.width = Math.round(i / VOICES.length * 100) + '%';
+        await getSample(v);
+      }
+    }
+    $('#prepBar').style.width = '100%';
+    $('#prepStatus').textContent = 'ပြီးပါပြီ ✔ အင်တာနက်ပိတ်ပြီး စမ်းကြည့်နိုင်ပါပြီ။';
+    store.set('offlineReady', '1'); updateBadge();
+  } catch (err) { $('#prepStatus').textContent = '⚠ ' + err.message; }
+  finally { busy = false; $('#btnPrepare').disabled = false; refreshCacheInfo(); }
+});
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW:', e));
+updateBadge();
