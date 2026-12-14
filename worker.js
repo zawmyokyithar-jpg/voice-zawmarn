@@ -6,7 +6,7 @@ const KOKORO_URL = 'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm';
 const OUT_SR = 24000;
 
 let T = null;                       // transformers.js module
-let mya = null, kokoro = null, stt = null;
+let kokoro = null, stt = null;
 let loaded = { mya: '', kokoro: '', stt: '' };
 
 const post = (type, data = {}, transfer = []) => self.postMessage({ type, ...data }, transfer);
@@ -25,19 +25,93 @@ async function lib() {
 }
 
 // ---------------------------------------------------------------- engines
-async function ensureMya(cfg) {
-  if (!cfg.myaModel) throw new Error('Burmese TTS model ID မထည့်ရသေးပါ။ "🔧 အသံထွက် ပြင်မည်" → Model settings တွင် ONNX repo ID ထည့်ပါ။');
-  if (mya && loaded.mya === cfg.myaModel) return;
-  post('status', { text: 'Burmese TTS မော်ဒယ် ဖွင့်နေသည်…' });
-  const { pipeline } = await lib();
-  try {
-    mya = await pipeline('text-to-speech', cfg.myaModel, { dtype: 'fp32', device: 'wasm', progress_callback: progressCb('Burmese TTS') });
-  } catch (e) {
-    mya = null;
-    throw new Error('Burmese TTS မော်ဒယ် ဖွင့်မရပါ (' + cfg.myaModel + '): ' + (e.message || e) +
-      ' — repo ထဲတွင် onnx/ ဖိုင်ရှိရမည် (facebook/mms-tts-mya တိုက်ရိုက်မရပါ၊ ONNX သို့ ပြောင်းထားရမည်)။');
+const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
+const MYA_SR = 16000;                       // MMS-TTS sampling rate
+let ort = null, myaSess = null, myaVocab = null, myaBlank = 0;
+
+async function getOrt() {
+  if (!ort) {
+    ort = await import(ORT_BASE + 'ort.wasm.min.mjs');
+    ort.env.wasm.wasmPaths = ORT_BASE;
+    ort.env.wasm.numThreads = 1;
   }
-  loaded.mya = cfg.myaModel;
+  return ort;
+}
+
+// Download once, keep in Cache API ("zmv-models") => works offline afterwards
+async function fetchCached(url, stage) {
+  const cache = await caches.open('zmv-models');
+  let res = await cache.match(url);
+  if (res) return res;
+  const net = await fetch(url);
+  if (!net.ok) throw new Error(url + ' → HTTP ' + net.status);
+  const total = +net.headers.get('content-length') || 0;
+  const reader = net.body.getReader(), parts = [];
+  let got = 0, last = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    if (performance.now() - last > 200) {
+      last = performance.now();
+      post('progress', { stage, file: url.split('/').pop(), progress: total ? got / total * 100 : 0, mb: got / 1048576 });
+    }
+  }
+  await cache.put(url, new Response(new Blob(parts), { headers: { 'content-type': net.headers.get('content-type') || 'application/octet-stream' } }));
+  return cache.match(url);
+}
+
+async function ensureMya(cfg) {
+  const base = (cfg.myaBase || '').replace(/\/$/, '');
+  if (!base) throw new Error('Burmese TTS folder URL မထည့်ရသေးပါ (Model settings)။');
+  if (myaSess && loaded.mya === base) return;
+  post('status', { text: 'Burmese TTS မော်ဒယ် ဖွင့်နေသည်…' });
+  try {
+    const o = await getOrt();
+    const vocab = new Map();
+    const tokText = await (await fetchCached(base + '/tokens.txt', 'Burmese tokens')).text();
+    for (const raw of tokText.split('\n')) {
+      const line = raw.replace(/\r$/, '');
+      const i = line.lastIndexOf(' ');
+      if (i < 0) continue;
+      const id = parseInt(line.slice(i + 1), 10);
+      if (Number.isNaN(id)) continue;
+      vocab.set(line.slice(0, i) || ' ', id);
+    }
+    const buf = await (await fetchCached(base + '/model.onnx', 'Burmese TTS')).arrayBuffer();
+    post('status', { text: 'Burmese TTS session တည်ဆောက်နေသည်… (ခဏစောင့်ပါ)' });
+    myaSess = await o.InferenceSession.create(new Uint8Array(buf), { executionProviders: ['wasm'] });
+    myaVocab = vocab; myaBlank = vocab.has('_') ? vocab.get('_') : 0;
+    loaded.mya = base;
+  } catch (e) {
+    myaSess = null;
+    throw new Error('Burmese TTS ဖွင့်မရပါ: ' + (e.message || e));
+  }
+}
+
+async function runMya(text, lengthScale) {
+  const o = await getOrt();
+  const ids = [];
+  for (const ch of text.toLowerCase()) { const id = myaVocab.get(ch); if (id !== undefined) ids.push(myaBlank, id); }
+  if (!ids.length) return new Float32Array(0);
+  ids.push(myaBlank);
+  const i64 = (a) => BigInt64Array.from(a, (v) => BigInt(v));
+  const feeds = {
+    x: new o.Tensor('int64', i64(ids), [1, ids.length]),
+    x_length: new o.Tensor('int64', i64([ids.length]), [1]),
+    noise_scale: new o.Tensor('float32', Float32Array.from([0.667]), [1]),
+    length_scale: new o.Tensor('float32', Float32Array.from([lengthScale]), [1]),
+    noise_scale_w: new o.Tensor('float32', Float32Array.from([0.8]), [1]),
+    sid: new o.Tensor('int64', i64([0]), [1]),
+  };
+  const f = {};
+  for (const n of myaSess.inputNames) {
+    if (!(n in feeds)) throw new Error('model input မသိပါ: ' + n + ' (inputs: ' + myaSess.inputNames.join(', ') + ')');
+    f[n] = feeds[n];
+  }
+  const out = await myaSess.run(f);
+  const y = out.y || out[myaSess.outputNames[0]];
+  return y.data;
 }
 
 async function ensureKokoro(cfg) {
@@ -177,12 +251,9 @@ function encodeWav(f32, sr) {
 async function synthPiece(text, voice, speed) {
   const clamp = (x) => Math.max(0.5, Math.min(2, x));
   if (MM.test(text)) {
-    const r = await mya(normalizeMy(text));
     const f = voice.pitch || 1;
-    let a = resample(r.audio, r.sampling_rate * f, OUT_SR);   // pitch (and tempo) x f
-    const rate = speed / f;                                   // compensate tempo => net tempo = speed
-    if (Math.abs(rate - 1) > 0.03) a = stretch(a, rate, OUT_SR);
-    return a;
+    const y = await runMya(normalizeMy(text), Math.max(0.3, Math.min(3, f / speed)));
+    return resample(y, MYA_SR * f, OUT_SR);          // pitch x f; tempo compensated through length_scale
   }
   const f = voice.enPitch || 1;
   const r = await kokoro.generate(text, { voice: voice.kokoro || 'af_heart', speed: clamp(speed / f) });
@@ -236,8 +307,15 @@ async function handle(msg) {
       post('stt-result', { id: msg.id, text: (out.text || '').trim() });
       break;
     }
+    case 'prepare': {
+      if (msg.what.mya) await ensureMya(msg.config);
+      if (msg.what.kokoro) await ensureKokoro(msg.config);
+      if (msg.what.stt) await ensureStt(msg.config);
+      post('prepare-done', { id: msg.id });
+      break;
+    }
     case 'reset':
-      mya = kokoro = stt = null; loaded = { mya: '', kokoro: '', stt: '' };
+      myaSess = null; myaVocab = null; kokoro = stt = null; loaded = { mya: '', kokoro: '', stt: '' };
       post('reset-done', { id: msg.id });
       break;
   }
