@@ -41,7 +41,7 @@
   <header class="mb-4">
     <div class="flex flex-wrap items-center gap-2 justify-between">
       <h1 class="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-cyan-300 via-violet-400 to-pink-400">Zaw Marn Voice</h1>
-      <span class="text-xs px-3 py-1 rounded-full border border-emerald-400/40 bg-emerald-400/10 text-emerald-300">● 100% Client-Side / Offline Ready</span>
+      <span id="offlineBadge" class="text-xs px-3 py-1 rounded-full border border-emerald-400/40 bg-emerald-400/10 text-emerald-300">● 100% Client-Side / Offline Ready</span>
     </div>
     <nav class="flex gap-2 mt-3">
       <button id="tabTts" class="tab active flex-1" data-tab="tts">🔊 စာ → အသံ</button>
@@ -96,7 +96,7 @@
     <div class="card p-3">
       <button id="btnGen" class="btn btn-primary w-full text-lg py-3">အသံထုတ်မည်</button>
       <div class="mt-2 h-2 rounded bg-white/10 overflow-hidden"><div id="progBar" class="h-full w-0 bg-gradient-to-r from-cyan-400 to-violet-500 transition-all"></div></div>
-      <p id="modelStatus" class="text-xs text-slate-300 mt-2">ပထမဆုံးအကြိမ် မော်ဒယ်ဒေါင်းလုပ် ~180MB လောက်ရှိနိုင်ပါသည် (Wi-Fi သုံးပါ)။ ပြီးလျှင် offline သုံးနိုင်ပါသည်။</p>
+      <p id="modelStatus" class="text-sm text-slate-300 mt-2 break-words">ပထမဆုံးအကြိမ် မော်ဒယ်ဒေါင်းလုပ် ~180MB လောက်ရှိနိုင်ပါသည် (Wi-Fi သုံးပါ)။ ပြီးလျှင် offline သုံးနိုင်ပါသည်။</p>
     </div>
 
     <!-- Output -->
@@ -116,8 +116,8 @@
       <textarea id="dict" rows="4" class="field" placeholder="ဥပမာ&#10;ဇော်မာန်=ဇော်မာန်း"></textarea>
       <div class="mt-3 pt-3 border-t border-white/10 space-y-2 text-xs">
         <p class="font-semibold text-sm">Model settings</p>
-        <label class="block">Burmese TTS (ONNX, transformers.js layout ရှိသော HF repo ID)
-          <input id="mMya" class="field mt-1" placeholder="your-name/mms-tts-mya-onnx"></label>
+        <label class="block">Burmese TTS (sherpa-onnx MMS folder URL — model.onnx + tokens.txt ရှိရမည်)
+          <input id="mMya" class="field mt-1" value="https://huggingface.co/willwade/mms-tts-multilingual-models-onnx/resolve/main/mya"></label>
         <label class="block">Kokoro (English)
           <input id="mKokoro" class="field mt-1" value="onnx-community/Kokoro-82M-v1.0-ONNX"></label>
         <label class="block">Speech-to-Text (Whisper ONNX)
@@ -153,6 +153,18 @@
 
   <!-- ================= Footer ================= -->
   <footer class="mt-6 space-y-3">
+    <div class="card p-3">
+      <h3 class="font-bold">⬇ Offline သုံးရန် အားလုံးဒေါင်းလုပ်</h3>
+      <p class="text-xs text-slate-300 my-2">Wi-Fi ဖြင့် တစ်ကြိမ်သာ နှိပ်ပါ။ မော်ဒယ်များ၊ library များနှင့် voice နမူနာအသံ ၆ ခု ဒေါင်းလုပ်/ဖန်တီးပြီး ဖုန်းထဲ သိမ်းပါမည်။ ပြီးလျှင် အင်တာနက်မရှိဘဲ သုံးနိုင်ပါသည်။</p>
+      <div class="flex flex-wrap gap-3 text-sm mb-2">
+        <label class="flex items-center gap-1"><input id="pMya" type="checkbox" checked> မြန်မာ TTS (~115MB)</label>
+        <label class="flex items-center gap-1"><input id="pKokoro" type="checkbox" checked> English Kokoro (~90MB)</label>
+        <label class="flex items-center gap-1"><input id="pStt" type="checkbox" checked> Whisper STT</label>
+      </div>
+      <button id="btnPrepare" class="btn btn-primary w-full">⬇ Offline အတွက် ပြင်ဆင်မည်</button>
+      <div class="mt-2 h-2 rounded bg-white/10 overflow-hidden"><div id="prepBar" class="h-full w-0 bg-gradient-to-r from-cyan-400 to-violet-500 transition-all"></div></div>
+      <p id="prepStatus" class="text-xs text-slate-300 mt-2 break-words"></p>
+    </div>
     <div class="card p-3">
       <h3 class="font-bold">📦 ဖုန်းထဲ သိမ်းထားတာ / ရှင်းမည်</h3>
       <p id="cacheInfo" class="text-xs text-slate-300 my-2">တွက်နေသည်…</p>
