@@ -3,67 +3,60 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>မြန်မာ အသံထုတ်စက် (Pro)</title>
+  <title>Nara မြန်မာ အသံထုတ်စက်</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Myanmar:wght@400;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-  <style>body{font-family:Inter,'Noto Sans Myanmar',system-ui,sans-serif} textarea,select,input{font-family:'Noto Sans Myanmar',Inter,sans-serif} textarea{line-height:1.9} input[type=range]{accent-color:#1f3a5f}</style>
+  <style>body{font-family:Inter,'Noto Sans Myanmar',system-ui,sans-serif}textarea,select,input{font-family:'Noto Sans Myanmar',Inter,sans-serif}textarea{line-height:1.9}</style>
 </head>
 <body class="min-h-screen bg-stone-100 text-slate-800">
 <main class="mx-auto max-w-2xl px-4 py-8">
   <h1 class="text-2xl font-semibold text-slate-900">မြန်မာ အသံထုတ်စက်</h1>
-  <p class="mt-1 text-sm text-slate-600">Gemini 3.8 Flash TTS နဲ့ မြန်မာစာကို ရှင်းလင်းစွာ ဖတ်ပေးပါတယ်။</p>
-
-  <section class="mt-5 rounded-lg border border-stone-300 bg-white p-4 text-sm">
-    <label for="key" class="mb-1 block font-medium">Gemini API key</label>
-    <div class="flex gap-2">
-      <input id="key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="AIza..." class="min-w-0 flex-1 rounded-md border border-stone-300 p-2">
-      <button id="saveKey" class="rounded-md border border-slate-700 px-3 py-2 font-medium">သိမ်း</button>
-      <button id="forgetKey" class="rounded-md border border-stone-300 px-3 py-2 text-slate-600">ဖျက်</button>
-    </div>
-    <p class="mt-2 text-xs text-slate-500">Key ကို ဒီဖုန်းရဲ့ browser ထဲမှာပဲ သိမ်းပါတယ်၊ Google API ကိုသာ ပို့ပါတယ်။ <a class="underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> မှာ ယူပါ။ စာသားကို Google ဆီ ပို့ရလို့ offline မဟုတ်ပါ။</p>
-  </section>
+  <p class="mt-1 text-sm text-slate-600">Nara Mini v1 ကို ဖုန်းထဲမှာပဲ run ပါတယ်။ စာသားကို ဘယ်ကိုမှ မပို့ပါ။</p>
 
   <div id="error" class="mt-4 hidden rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800" role="alert"></div>
 
+  <fieldset class="mt-4 grid grid-cols-2 gap-2 text-sm">
+    <label class="cursor-pointer rounded-md border border-stone-300 bg-white p-2 text-center has-[:checked]:border-slate-800 has-[:checked]:font-semibold"><input type="radio" name="mode" value="single" class="sr-only" checked>ပုံမှန်</label>
+    <label class="cursor-pointer rounded-md border border-stone-300 bg-white p-2 text-center has-[:checked]:border-slate-800 has-[:checked]:font-semibold"><input type="radio" name="mode" value="story" class="sr-only">ဇာတ်လမ်း Mode</label>
+  </fieldset>
+
   <section class="mt-4 rounded-lg border border-stone-300 bg-white p-4 text-sm">
-    <span class="mb-1 block font-medium">အသံအမျိုးအစား</span>
-    <div id="groups" class="grid grid-cols-3 gap-2">
-      <label class="cursor-pointer rounded-md border border-stone-300 p-2 text-center has-[:checked]:border-slate-800 has-[:checked]:bg-stone-100 has-[:checked]:font-semibold"><input type="radio" name="group" value="male" class="sr-only" checked>ယောက်ျား</label>
-      <label class="cursor-pointer rounded-md border border-stone-300 p-2 text-center has-[:checked]:border-slate-800 has-[:checked]:bg-stone-100 has-[:checked]:font-semibold"><input type="radio" name="group" value="female" class="sr-only">မိန်းမ</label>
-      <label class="cursor-pointer rounded-md border border-stone-300 p-2 text-center has-[:checked]:border-slate-800 has-[:checked]:bg-stone-100 has-[:checked]:font-semibold"><input type="radio" name="group" value="child" class="sr-only">ငယ်ရွယ်သံ</label>
-    </div>
-    <label for="voice" class="mb-1 mt-3 block font-medium">အသံ</label>
-    <select id="voice" class="w-full rounded-md border border-stone-300 bg-white p-2"></select>
-    <p id="groupNote" class="mt-1 text-xs text-slate-500"></p>
+    <h2 class="font-medium">အသံများ <span class="text-xs font-normal text-slate-500">(တစ်သံ ~180 MB၊ download ပြီးရင် offline သုံးလို့ရ)</span></h2>
+    <div id="voices" class="mt-2 grid gap-2"></div>
+    <div class="mt-3 h-2 overflow-hidden rounded-full bg-stone-200"><div id="bar" class="h-full w-0 bg-amber-500 transition-[width]"></div></div>
+    <p id="status" class="mt-1 text-xs text-slate-500"></p>
+  </section>
 
-    <label for="style" class="mb-1 mt-3 block font-medium">ပြောပုံစံ</label>
-    <select id="style" class="w-full rounded-md border border-stone-300 bg-white p-2"></select>
+  <section id="singlePanel" class="mt-4 rounded-lg border border-stone-300 bg-white p-4">
+    <label for="text" class="mb-1 block text-sm font-medium">စာသား</label>
+    <textarea id="text" rows="6" class="w-full rounded-md border border-stone-300 p-3 text-base focus:border-slate-700 focus:outline-none">မင်္ဂလာပါ။ ဒီနေ့ ရာသီဥတု သာယာပါတယ်။ ကျွန်တော့်မှာ ၁၂၅၀၀ ကျပ် ရှိပါတယ်။</textarea>
+  </section>
 
-    <details class="mt-3">
-      <summary class="cursor-pointer text-slate-600">အဆင့်မြင့် (ကိုယ်ပိုင်အသံ / ပုံစံ)</summary>
-      <label for="customVoice" class="mb-1 mt-2 block">Custom voice ID (voice_...)</label>
-      <input id="customVoice" class="w-full rounded-md border border-stone-300 p-2" placeholder="AI Studio Voice design မှာ ဖန်တီးထားတာ" autocapitalize="none">
-      <label for="customStyle" class="mb-1 mt-2 block">ပုံစံကို အင်္ဂလိပ်လို ထပ်ဖြည့်ရန်</label>
-      <input id="customStyle" class="w-full rounded-md border border-stone-300 p-2" placeholder="e.g. a little slower, gentle smile">
-    </details>
+  <section id="storyPanel" class="mt-4 hidden rounded-lg border border-stone-300 bg-white p-4 text-sm">
+    <label for="script" class="mb-1 block font-medium">ဇာတ်ညွှန်း <span class="text-xs font-normal text-slate-500">("နာမည်: စာသား" ပုံစံ၊ တစ်ကြောင်းစီ)</span></label>
+    <textarea id="script" rows="8" class="w-full rounded-md border border-stone-300 p-3 text-base focus:border-slate-700 focus:outline-none">ပြောသူ ၁: မင်္ဂလာပါ။
+ပြောသူ ၂: နေကောင်းပါသလား။
+ပြောသူ ၁: ကောင်းပါတယ်။ ကျေးဇူးတင်ပါတယ်။
+ပြောသူ ၂: ဒီနေ့ ဘယ်သွားမလဲ။</textarea>
+    <h2 class="mb-1 mt-3 font-medium">ဇာတ်ကောင်ကို အသံသတ်မှတ်ပါ</h2>
+    <div id="cast" class="grid gap-2"></div>
+    <label class="mt-3 flex items-center gap-2"><span>စကားကြား ရပ်ချိန်</span><input id="gap" type="range" min="0.1" max="1.2" step="0.1" value="0.4" class="flex-1"><span id="gapVal" class="w-10 text-right text-slate-500">0.4s</span></label>
   </section>
 
   <section class="mt-4 rounded-lg border border-stone-300 bg-white p-4">
-    <label for="text" class="mb-1 block text-sm font-medium">စာသား</label>
-    <textarea id="text" rows="6" class="w-full rounded-md border border-stone-300 p-3 text-base focus:border-slate-700 focus:outline-none">မင်္ဂလာပါ။ ဒီအသံကို ဖန်တီးထားတာပါ။ မြန်မာစာကို ရှင်းရှင်းလင်းလင်း ဖတ်ပေးပါမယ်။</textarea>
-    <label for="speed" class="mt-3 block text-sm font-medium">အမြန်နှုန်း <span id="speedVal" class="text-slate-500">1.0×</span></label>
-    <input id="speed" type="range" min="0.7" max="1.3" step="0.05" value="1" class="w-full">
-    <button id="speak" class="mt-4 w-full rounded-md bg-slate-800 px-4 py-3 text-sm font-semibold text-white disabled:bg-slate-400">အသံထုတ်မယ်</button>
-    <p id="status" class="mt-2 text-xs text-slate-500"></p>
+    <label class="mb-3 flex items-center gap-2 text-sm"><input id="nums" type="checkbox" checked> ဂဏန်းတွေကို မြန်မာစကားလုံးအဖြစ် ပြောင်းဖတ်</label>
+    <button id="go" class="w-full rounded-md bg-slate-800 px-4 py-3 text-sm font-semibold text-white disabled:bg-slate-400">အသံထုတ်မယ်</button>
   </section>
 
   <section id="output" class="mt-4 hidden rounded-lg border border-stone-300 bg-white p-4">
     <audio id="player" controls class="w-full"></audio>
     <div class="mt-3 flex items-center justify-between text-xs text-slate-500">
       <span id="meta"></span>
-      <a id="download" download="burmese-speech.wav" href="#" class="rounded-md border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-800">WAV သိမ်းမယ်</a>
+      <a id="download" download="nara-speech.wav" href="#" class="rounded-md border border-slate-700 px-3 py-1.5 text-sm font-medium text-slate-800">WAV သိမ်းမယ်</a>
     </div>
   </section>
+
+  <p class="mt-6 text-xs text-slate-500">Uses Nara Mini v1 by Nara contributors, a Kokoro-based Burmese and English speech model. <a class="underline" href="https://naraaudio.app" target="_blank" rel="noopener">naraaudio.app</a> · <a class="underline" href="https://huggingface.co/YeeNyunn/nara-mini-v1" target="_blank" rel="noopener">huggingface.co/YeeNyunn/nara-mini-v1</a> · Licensed under Apache 2.0. Burmese frontend ported to JavaScript from the model's reference Python code (modified).</p>
 </main>
 <script type="module" src="main.js"></script>
 </body>
