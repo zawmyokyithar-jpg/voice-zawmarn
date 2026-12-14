@@ -45,6 +45,10 @@ function onMessage({ data: m }) {
       setProgress(m.percent);
       els.detail.textContent = `${(m.loaded / 1e6).toFixed(1)} / ${(m.total / 1e6).toFixed(1)} MB`;
       break;
+    case 'retry-wasm':
+      worker.terminate(); setProgress(0); els.detail.textContent = '';
+      els.status.textContent = 'WebGPU unavailable, switching to WebAssembly…';
+      startWorker(true); break;
     case 'ready':
       ready = true; setProgress(100);
       els.status.textContent = 'Model ready';
@@ -70,7 +74,7 @@ function onMessage({ data: m }) {
   }
 }
 
-function startWorker() {
+function startWorker(forceWasm = false) {
   try {
     worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   } catch (e) {
@@ -82,7 +86,7 @@ function startWorker() {
     showError(`Worker error: ${e.message || 'failed to load worker.js. Serve this folder over http and check your connection.'}`);
     els.status.textContent = 'Model failed to load';
   };
-  worker.postMessage({ type: 'load' });
+  worker.postMessage({ type: 'load', forceWasm });
 }
 
 els.speed.addEventListener('input', () => { els.speedVal.textContent = `${Number(els.speed.value).toFixed(1)}×`; });
