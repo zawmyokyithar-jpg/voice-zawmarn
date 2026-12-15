@@ -18,6 +18,20 @@ const RATE = 24000;
 
 let ort, saga, nara = null, kokoro = null, asr = null;
 let cancelled = false;
+// Rendered sentences are kept so that regenerating after an edit only renders what changed.
+const pcmCache = new Map();
+let pcmCached = 0;
+const PCM_LIMIT = RATE * 60 * 8; // 8 minutes, about 46 MB
+
+function remember(key, pcm) {
+  pcmCache.set(key, pcm);
+  pcmCached += pcm.length;
+  for (const [k, v] of pcmCache) {
+    if (pcmCached <= PCM_LIMIT) break;
+    pcmCache.delete(k);
+    pcmCached -= v.length;
+  }
+}
 let queue = Promise.resolve();
 
 const post = (msg, transfer) => self.postMessage(msg, transfer || []);
@@ -44,6 +58,7 @@ async function loadORT() {
   ort = await import(ORT_URL);
   ort.env.wasm.wasmPaths = ORT_BASE;
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  if (self.name === 'single-thread') ort.env.wasm.numThreads = 1;
   return ort;
 }
 
@@ -314,7 +329,7 @@ function medianPitch(x, rate) {
 
 /* ───────────── TTS job ───────────── */
 
-async function runTTS({ id, segments, dictionary, speed, backend }) {
+async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
   cancelled = false;
   const units = [];
   for (const seg of segments) {
@@ -325,6 +340,29 @@ async function runTTS({ id, segments, dictionary, speed, backend }) {
   }
   const speakable = units.filter((u) => u.text);
   if (!speakable.length) throw new Error('ဖတ်ရန် စာသား မရှိပါ');
+  if (stream) { // a short first piece means sound starts sooner
+    const first = speakable[0];
+    const [head, ...rest] = splitSentences(first.text, 80);
+    if (rest.length) {
+      const extra = { text: rest.join(' '), voice: first.voice };
+      first.text = head;
+      units.splice(units.indexOf(first) + 1, 0, extra);
+      speakable.splice(1, 0, extra);
+    }
+  }
+  const gap = new Float32Array(Math.round((RATE * 0.2) / speed));
+  const silence = (s) => new Float32Array(Math.round(RATE * s));
+  let sent = 0;
+  // Hand over finished audio in reading order, even though rendering is grouped by model.
+  const flushStream = () => {
+    for (; stream && sent < units.length; sent++) {
+      const u = units[sent];
+      if (u.text && !u.pcm) return;
+      const pcm = u.pause !== undefined ? silence(u.pause)
+        : normalizePeak(concat(units[sent + 1]?.text ? [u.pcm, gap] : [u.pcm]));
+      post({ type: 'chunk', id, pcm }, [pcm.buffer]);
+    }
+  };
 
   // Render grouped by model so a story does not reload a model on every speaker change.
   const modelKey = (v) => (v.engine === 'kokoro' ? 'kokoro' : v.key);
@@ -334,26 +372,32 @@ async function runTTS({ id, segments, dictionary, speed, backend }) {
     await new Promise((r) => setTimeout(r)); // let a cancel message arrive
     if (cancelled) throw new Error('cancelled');
     const v = u.voice;
-    let pcm;
-    if (v.engine === 'kokoro') {
-      const tts = await loadKokoro(backend);
-      pcm = (await tts.generate(u.text, { voice: v.kokoroVoice })).audio;
-    } else {
-      if (/[A-Za-z]{2,}/.test(u.text)) {
-        post({ type: 'warn', message: 'Nara အသံသည် အင်္ဂလိပ်စာလုံးကို ကျော်သွားနိုင်ပါသည်။ "အသံထွက် ပြင်မည်" တွင် မြန်မာလို အစားထိုးပါ' });
+    const key = [v.engine === 'kokoro' ? v.kokoroVoice : v.key, backend, u.text].join('|');
+    let pcm = pcmCache.get(key);
+    if (!pcm) {
+      if (v.engine === 'kokoro') {
+        const tts = await loadKokoro(backend);
+        pcm = (await tts.generate(u.text, { voice: v.kokoroVoice })).audio;
+      } else {
+        if (/[A-Za-z]{2,}/.test(u.text)) {
+          post({ type: 'warn', message: 'Nara အသံသည် အင်္ဂလိပ်စာလုံးကို ကျော်သွားနိုင်ပါသည်။ "အသံထွက် ပြင်မည်" တွင် မြန်မာလို အစားထိုးပါ' });
+        }
+        const synth = await loadNara(v, backend);
+        post({ type: 'progress', id, done: n, total: speakable.length });
+        pcm = await synth.synthesize(u.text);
       }
-      const synth = await loadNara(v, backend);
-      post({ type: 'progress', id, done: n, total: speakable.length });
-      pcm = await synth.synthesize(u.text);
+      pcm = Float32Array.from(pcm);
+      remember(key, pcm);
     }
-    u.pcm = shapeVoice(Float32Array.from(pcm), v.semitones, speed);
+    u.pcm = shapeVoice(pcm, v.semitones, speed);
+    flushStream();
     post({ type: 'progress', id, done: ++n, total: speakable.length });
   }
+  flushStream(); // trailing pauses
 
-  const gap = new Float32Array(Math.round((RATE * 0.2) / speed));
   const out = [];
   units.forEach((u, i) => {
-    if (u.pause !== undefined) out.push(new Float32Array(Math.round(RATE * u.pause)));
+    if (u.pause !== undefined) out.push(silence(u.pause));
     else {
       out.push(u.pcm);
       if (units[i + 1]?.text) out.push(gap);
