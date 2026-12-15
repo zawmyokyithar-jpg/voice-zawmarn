@@ -1,5 +1,5 @@
 /* Caches the app shell and CDN libraries so the page opens offline. Models are cached by worker.js. */
-const SHELL = 'zmv-shell-v1';
+const SHELL = 'zmv-shell-v2';
 const FILES = ['./', 'index.html', 'main.js', 'worker.js'];
 const CDN = ['cdn.tailwindcss.com', 'cdn.jsdelivr.net'];
 
@@ -9,12 +9,24 @@ self.addEventListener('install', (e) => {
     await cache.addAll(FILES);
     // The first page load happens before this worker controls it, so fetch Tailwind here.
     const tw = 'https://cdn.tailwindcss.com/';
-    await fetch(tw, { mode: 'no-cors' }).then((r) => cache.put(tw, r)).catch(() => {});
+    await fetch(tw, { mode: 'no-cors', credentials: 'omit' }).then((r) => cache.put(tw, r)).catch(() => {});
     self.skipWaiting();
   })());
 });
 
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', (e) => e.waitUntil((async () => {
+  await caches.delete('zmv-shell-v1');
+  await self.clients.claim();
+})()));
+
+/* Cross-origin isolation lets ONNX Runtime use several threads, even on static hosts. */
+function isolate(res) {
+  if (res.type === 'opaque') return res;
+  const headers = new Headers(res.headers);
+  headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  headers.set('Cross-Origin-Embedder-Policy', 'credentialless');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
@@ -27,9 +39,9 @@ self.addEventListener('fetch', (e) => {
     try {
       const res = await fetch(e.request); // own files: network first, so updates arrive
       if (res.ok || res.type === 'opaque') cache.put(e.request, res.clone());
-      return res;
+      return local ? isolate(res) : res;
     } catch (err) {
-      if (hit) return hit;
+      if (hit) return local ? isolate(hit) : hit;
       throw err;
     }
   })());
