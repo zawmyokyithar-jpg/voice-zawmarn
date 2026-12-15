@@ -3,117 +3,136 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#020617">
+  <meta name="theme-color" content="#0a0a0c">
   <title>Zaw Marn Voice</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
-    body { font-family: 'Pyidaungsu', 'Noto Sans Myanmar', 'Padauk', 'Myanmar Text', system-ui, sans-serif; line-height: 1.7; }
-    .card { border-radius: 1rem; background: #0f172a; border: 1px solid #1e293b; padding: .85rem; }
-    .chip { border-radius: 9999px; padding: .2rem .7rem; font-size: .8rem; background: #1e293b; color: #cbd5e1; cursor: pointer; white-space: nowrap; }
-    .chip:hover { background: #334155; }
-    .chip-on { background: #10b981; color: #022c22; font-weight: 600; }
-    .chip-on:hover { background: #34d399; }
-    .vrow { display: flex; align-items: center; gap: .4rem; border-radius: .75rem; border: 1px solid #1e293b; background: #111c33; padding: .4rem .5rem .4rem .65rem; }
-    .vrow-on { border-color: #34d399; background: rgba(16,185,129,.12); }
-    .pbtn { flex: none; width: 2rem; height: 2rem; border-radius: 9999px; background: #334155; font-size: .8rem; }
-    .pbtn:hover { background: #475569; }
-    .pbtn-on { background: #10b981; color: #022c22; }
-    .btn { border-radius: .75rem; padding: .4rem .8rem; background: #334155; cursor: pointer; font-size: .85rem; }
-    .btn:hover { background: #475569; }
-    .btn:disabled { opacity: .4; cursor: not-allowed; }
-    :focus-visible, label:focus-within { outline: 2px solid #34d399; outline-offset: 2px; }
-    /* logo */
-    .logo-word { font-weight: 800; letter-spacing: -.02em; font-size: 1.45rem; line-height: 1.1;
-      background: linear-gradient(90deg, #f8fafc 0%, #6ee7b7 55%, #22d3ee 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-    .logo-sub { font-size: .62rem; letter-spacing: .5em; color: #64748b; font-weight: 600; line-height: 1; }
-    .bar { transform-box: fill-box; transform-origin: center; animation: eq 1.4s ease-in-out infinite; }
-    .bar:nth-child(2) { animation-delay: .15s } .bar:nth-child(3) { animation-delay: .3s }
-    .bar:nth-child(4) { animation-delay: .45s } .bar:nth-child(5) { animation-delay: .6s }
-    @keyframes eq { 0%,100% { transform: scaleY(1) } 50% { transform: scaleY(.55) } }
-    @media (prefers-reduced-motion: reduce) { .bar { animation: none } }
+    :root { --red:#ff3b30; --red2:#ff7a45; --bg:#0a0a0c; --card:#141417; --line:#2a2a30; }
+    body { font-family:'Pyidaungsu','Noto Sans Myanmar','Padauk','Myanmar Text',system-ui,sans-serif; line-height:1.7; background:var(--bg); }
+    .card { border-radius:.9rem; background:var(--card); border:1px solid var(--line); padding:.85rem; }
+    .chip { border-radius:.6rem; padding:.3rem .7rem; font-size:.8rem; background:#1c1c21; border:1px solid var(--line); color:#d4d4d8; cursor:pointer; white-space:nowrap; }
+    .chip:hover { background:#26262c; }
+    .tag { border-radius:.5rem; padding:.1rem .6rem; font-size:.72rem; background:#1c1c21; border:1px solid var(--line); color:#d4d4d8; }
+    .btn { border-radius:.7rem; padding:.4rem .8rem; background:#25252b; border:1px solid var(--line); cursor:pointer; font-size:.85rem; }
+    .btn:hover { background:#34343c; }
+    .btn:disabled { opacity:.4; cursor:not-allowed; }
+    .gh { margin:.9rem 0 .4rem; font-size:.8rem; color:#a1a1aa; }
+    .vcard { display:flex; align-items:center; gap:.4rem; border-radius:.7rem; border:1px solid var(--line); background:#17171b; padding:.4rem; min-width:0; }
+    .vcard:hover { background:#1e1e23; }
+    .vcard-on { border-color:var(--red); background:rgba(255,59,48,.10); }
+    .vsel { display:flex; flex:1; min-width:0; align-items:center; gap:.4rem; text-align:left; }
+    .pbtn { flex:none; width:1.7rem; height:1.7rem; border-radius:.5rem; background:#2a2a30; font-size:.7rem; display:grid; place-items:center; }
+    .pbtn-on { background:var(--red); color:#fff; }
+    .vname { display:block; font-size:.78rem; font-weight:600; line-height:1.35; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .vnote { display:block; font-size:.62rem; color:#8b8b94; line-height:1.2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .tick { color:var(--red); font-size:.8rem; }
+    :focus-visible, label:focus-within { outline:2px solid var(--red); outline-offset:2px; }
+    /* logo: a "Z" drawn as one voice-line that ends in a sound wave */
+    .logo-word { font-weight:800; font-size:1.35rem; line-height:1.1; letter-spacing:-.01em; color:#fafafa; }
+    .logo-sub { display:flex; align-items:center; gap:.35rem; font-size:.6rem; letter-spacing:.42em; color:var(--red2); font-weight:700; line-height:1; margin-top:.15rem; }
+    .logo-sub i { display:block; height:2px; width:1.4rem; background:linear-gradient(90deg,var(--red),transparent); }
+    .wv { transform-box:fill-box; transform-origin:center; animation:eq 1.3s ease-in-out infinite; }
+    .wv:nth-child(2){animation-delay:.2s} .wv:nth-child(3){animation-delay:.4s}
+    @keyframes eq { 0%,100%{transform:scaleY(1)} 50%{transform:scaleY(.5)} }
+    @media (prefers-reduced-motion:reduce){ .wv{animation:none} }
+    input[type=range]{ accent-color:var(--red); }
   </style>
 </head>
-<body class="min-h-screen bg-slate-950 text-slate-100">
-  <div class="mx-auto max-w-2xl px-3 py-4">
-
-    <header class="mb-3 flex items-center justify-between gap-2">
+<body class="min-h-screen text-zinc-100">
+  <header class="sticky top-0 z-40 border-b border-zinc-800 bg-[#0a0a0c]/95 backdrop-blur">
+    <div class="mx-auto flex max-w-2xl items-center justify-between gap-2 px-3 py-2.5">
       <div class="flex items-center gap-2.5" aria-label="Zaw Marn Voice">
-        <svg viewBox="0 0 40 40" class="h-11 w-11 flex-none" aria-hidden="true">
-          <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs>
-          <rect width="40" height="40" rx="12" fill="url(#lg)"/>
-          <g fill="#022c22">
-            <rect class="bar" x="8" y="15" width="3.6" height="10" rx="1.8"/>
-            <rect class="bar" x="14" y="10" width="3.6" height="20" rx="1.8"/>
-            <rect class="bar" x="20" y="6" width="3.6" height="28" rx="1.8"/>
-            <rect class="bar" x="26" y="12" width="3.6" height="16" rx="1.8"/>
-            <rect class="bar" x="32" y="17" width="3.6" height="6" rx="1.8"/>
+        <svg viewBox="0 0 44 44" class="h-10 w-10 flex-none" aria-hidden="true">
+          <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff3b30"/><stop offset="1" stop-color="#ff9a3c"/></linearGradient></defs>
+          <path d="M6 10 Q6 6 10 6 H34 Q38 6 38 10 V28 Q38 32 34 32 H22 L14 39 V32 H10 Q6 32 6 28 Z" fill="url(#lg)"/>
+          <path d="M13 13.5 H26 L13 25.5 H20" fill="none" stroke="#0a0a0c" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <g fill="#0a0a0c">
+            <rect class="wv" x="25" y="19" width="2.8" height="6" rx="1.4"/>
+            <rect class="wv" x="29.4" y="15" width="2.8" height="14" rx="1.4"/>
+            <rect class="wv" x="33.8" y="18" width="2.8" height="8" rx="1.4" transform="translate(-1 0)"/>
           </g>
         </svg>
-        <div><div class="logo-word">Zaw Marn</div><div class="logo-sub">VOICE</div></div>
+        <div><div class="logo-word">Zaw Marn</div><div class="logo-sub">VOICE<i></i></div></div>
       </div>
-      <span class="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-300">● Offline Ready</span>
-    </header>
+      <span class="tag">v1.0</span>
+      <span class="rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 text-[11px] text-red-300">● Offline Ready</span>
+    </div>
+  </header>
 
-    <nav class="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-slate-900 p-1" role="tablist">
-      <button id="tab-tts" role="tab" aria-selected="true" class="rounded-lg bg-emerald-500 py-1.5 text-sm font-semibold text-slate-950">🔊 စာ → အသံ</button>
+  <div class="mx-auto max-w-2xl px-3 py-3">
+    <div class="mb-3 flex flex-wrap gap-1.5">
+      <span class="tag">✓ အခမဲ့</span><span class="tag">✓ ဖုန်းထဲမှာပဲ အလုပ်လုပ်</span><span class="tag">✓ Offline ရ</span><span class="tag">✓ မြန်မာ + English</span>
+    </div>
+
+    <nav class="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-zinc-900 p-1" role="tablist">
+      <button id="tab-tts" role="tab" aria-selected="true" class="rounded-lg bg-red-500 py-1.5 text-sm font-semibold text-white">🔊 စာ → အသံ</button>
       <button id="tab-stt" role="tab" aria-selected="false" class="rounded-lg py-1.5 text-sm font-semibold">🎤 အသံ → စာ</button>
     </nav>
 
-    <!-- ───── Text to speech ───── -->
+    <!-- Text to speech -->
     <main id="panel-tts" class="space-y-3">
       <section class="card">
         <label for="text" class="sr-only">ဖတ်ရန် စာသား</label>
-        <textarea id="text" rows="5" class="w-full resize-y rounded-xl bg-slate-800 p-3" placeholder="ဒီနေရာမှာ စာရိုက်ပါ…"></textarea>
+        <textarea id="text" rows="6" class="w-full resize-y rounded-xl border border-zinc-800 bg-[#0e0e11] p-3" placeholder="ဒီနေရာမှာ စာရိုက်ပါ…"></textarea>
         <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-          <span class="text-slate-400">စာလုံးရေ <b id="count" class="text-slate-200">0</b></span>
-          <span class="ml-auto flex flex-wrap gap-1.5">
-            <button data-pause="1" class="chip">[ရပ် 1s]</button>
-            <button data-pause="2" class="chip">[ရပ် 2s]</button>
-            <button id="clear" class="chip">🧹 အသစ်စမည်</button>
-            <label class="chip">📄 TXT ဖိုင်တင်မည်<input id="txt-file" type="file" accept=".txt,text/plain" class="sr-only"></label>
-          </span>
+          <label class="chip">📄 TXT ဖိုင်တင်မည်<input id="txt-file" type="file" accept=".txt,text/plain" class="sr-only"></label>
+          <button data-pause="1" class="chip">⏸ [ရပ် 1s]</button>
+          <button data-pause="2" class="chip">⏸ [ရပ် 2s]</button>
+          <button id="clear" class="chip">🧹 အသစ်စမည်</button>
+          <span class="ml-auto text-zinc-400">စာလုံးရေ <b id="count" class="text-zinc-100">0</b></span>
         </div>
-        <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-          <label class="flex min-w-[200px] flex-1 items-center gap-2 text-slate-300">Speed
-            <input id="speed" type="range" min="0.5" max="2" step="0.1" value="1" class="flex-1 accent-emerald-400">
-            <b id="speed-val" class="w-9 text-right">1.0x</b>
+        <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          <label class="flex min-w-[200px] flex-1 items-center gap-2 text-zinc-400">အမြန်နှုန်း
+            <input id="speed" type="range" min="0.5" max="2" step="0.1" value="1" class="flex-1">
+            <b id="speed-val" class="w-10 text-right text-zinc-100">1.0x</b>
           </label>
-          <label class="flex items-center gap-2"><input id="story" type="checkbox" class="h-4 w-4 accent-emerald-400"> 📖 ဇာတ်လမ်း mode</label>
+          <label class="flex items-center gap-2"><input id="story" type="checkbox" class="h-4 w-4 accent-red-500"> 📖 ဇာတ်လမ်း mode</label>
         </div>
-        <div id="story-map" class="mt-2 hidden space-y-2 rounded-xl border border-slate-700 p-3 text-sm"></div>
+        <div id="story-map" class="mt-2 hidden space-y-2 rounded-xl border border-zinc-700 p-3 text-sm"></div>
+        <details class="mt-2 text-sm">
+          <summary class="cursor-pointer text-zinc-400">🔧 အသံထွက် ပြင်မည်</summary>
+          <form id="dict-form" class="mt-2 flex flex-wrap gap-2">
+            <input id="dict-from" class="min-w-0 flex-1 rounded-lg bg-zinc-800 p-1.5" placeholder="မူရင်းစာ (ဥပမာ Facebook)" aria-label="မူရင်းစာ">
+            <input id="dict-to" class="min-w-0 flex-1 rounded-lg bg-zinc-800 p-1.5" placeholder="ဖတ်စေချင်သည့်ပုံ (ဖေ့စ်ဘွတ်ခ်)" aria-label="ဖတ်စေချင်သည့်ပုံ">
+            <button class="btn">ထည့်မည်</button>
+          </form>
+          <ul id="dict-list" class="mt-2 space-y-1"></ul>
+        </details>
       </section>
 
       <section id="voices" class="card">
-        <div class="mb-2 flex items-center justify-between gap-2 text-sm">
-          <h2 class="font-semibold">အသံရွေးပါ</h2>
-          <span class="truncate text-xs text-slate-400">✓ <b id="picked" class="text-emerald-300"></b></span>
+        <div class="flex items-center justify-between gap-2 text-sm">
+          <h2 class="font-semibold">အသံ ရွေးပါ <span class="text-xs font-normal text-zinc-400">— နှိပ်လိုက်ရင် နမူနာ ကြားရမယ်</span></h2>
         </div>
-        <div id="vtabs" class="mb-2 flex gap-1.5 overflow-x-auto pb-1"></div>
-        <div id="custom-box" class="mb-2 hidden space-y-2 rounded-xl border border-dashed border-slate-600 p-2.5 text-sm">
-          <div class="flex gap-2">
-            <input id="custom-name" class="min-w-0 flex-1 rounded-lg bg-slate-800 p-1.5" placeholder="အသံအမည်" aria-label="အသံအမည်">
-            <select id="custom-base" class="rounded-lg bg-slate-800 p-1.5" aria-label="Base voice">
-              <option>thazin</option><option>shoon</option><option>ko-banyar</option><option>htet-myat</option>
-            </select>
+        <p class="mt-1 text-xs text-zinc-400">ရွေးထားသည်: <b id="picked" class="text-red-300"></b></p>
+        <div id="voice-list"></div>
+        <details id="custom-box" class="mt-3 rounded-xl border border-dashed border-zinc-600 p-2.5 text-sm">
+          <summary class="cursor-pointer text-zinc-300">🧬 ကိုယ်ပိုင်အသံ ထည့်မည်</summary>
+          <div class="mt-2 space-y-2">
+            <div class="flex gap-2">
+              <input id="custom-name" class="min-w-0 flex-1 rounded-lg bg-zinc-800 p-1.5" placeholder="အသံအမည်" aria-label="အသံအမည်">
+              <select id="custom-base" class="rounded-lg bg-zinc-800 p-1.5" aria-label="Base voice">
+                <option>thazin</option><option>shoon</option><option>ko-banyar</option><option>htet-myat</option>
+              </select>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <label class="chip">⬆ Voice pack / voice.json<input id="pack-files" type="file" multiple accept=".onnx,.json" class="sr-only"></label>
+              <label class="chip">🎙 နမူနာအသံ (pitch match)<input id="ref-file" type="file" accept="audio/*,.m4a" class="sr-only"></label>
+            </div>
+            <p class="text-[11px] leading-snug text-zinc-400">Voice pack = encoder.onnx, decoder.onnx, voice.json။ နမူနာအသံသည် အနိမ့်အမြင့်ကိုသာ တူအောင်ချိန်ပြီး အသံကို clone မလုပ်ပါ။</p>
           </div>
-          <div class="flex flex-wrap gap-1.5">
-            <label class="chip">⬆ Voice pack / voice.json<input id="pack-files" type="file" multiple accept=".onnx,.json" class="sr-only"></label>
-            <label class="chip">🎙 နမူနာအသံ (pitch match)<input id="ref-file" type="file" accept="audio/*,.m4a" class="sr-only"></label>
-          </div>
-          <p class="text-[11px] leading-snug text-slate-400">Voice pack = သင့်အသံဖြင့် fine-tune လုပ်ထားသော encoder.onnx, decoder.onnx, voice.json။ နမူနာအသံသည် အနိမ့်အမြင့်ကိုသာ တူအောင်ချိန်ပြီး အသံကို clone မလုပ်ပါ။</p>
-        </div>
-        <div id="voice-list" class="grid grid-cols-1 gap-1.5 sm:grid-cols-2"></div>
-        <p class="mt-2 text-[11px] text-slate-500">▶ နှိပ်ရင် နမူနာနားထောင်နိုင်သည်။ မြန်မာအသံအသစ်ကို ပထမအကြိမ်ထုတ်ရင် ~181 MB ဒေါင်းရပါမည်။</p>
+        </details>
+        <p class="mt-2 text-[11px] text-amber-400/90">နမူနာ နားထောင်တာ အခမဲ့ပါ။ မြန်မာအသံအသစ်ကို ပထမဆုံးအကြိမ် ထုတ်ရင် model (~181 MB) ဒေါင်းရပါမည်။</p>
       </section>
 
       <div>
         <div class="flex items-stretch gap-2">
-          <button id="generate" class="flex-1 rounded-2xl bg-emerald-500 py-3 text-lg font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50">အသံထုတ်မည်</button>
-          <div id="gen-info" class="hidden flex min-w-[5.5rem] flex-none items-center justify-center rounded-2xl border border-slate-700 bg-slate-900 px-3 text-sm tabular-nums text-emerald-300" aria-live="polite"></div>
+          <button id="generate" class="flex-1 rounded-xl bg-red-500 py-3 text-lg font-bold text-white hover:bg-red-400 disabled:opacity-50">အသံထုတ်မည်</button>
+          <div id="gen-info" class="hidden flex min-w-[5.5rem] flex-none items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm tabular-nums text-red-300" aria-live="polite"></div>
         </div>
         <div id="tts-progress" class="mt-2 hidden" aria-live="polite">
-          <div class="h-1.5 overflow-hidden rounded-full bg-slate-800"><div id="tts-bar" class="h-full w-0 bg-emerald-400 transition-all"></div></div>
-          <p id="tts-status" class="mt-1 break-all text-xs text-slate-400"></p>
+          <div class="h-1.5 overflow-hidden rounded-full bg-zinc-800"><div id="tts-bar" class="h-full w-0 bg-red-500 transition-all"></div></div>
+          <p id="tts-status" class="mt-1 break-all text-xs text-zinc-400"></p>
         </div>
         <div class="mt-2 flex gap-2">
           <button id="stop-live" class="btn hidden">⏹ နားထောင်ခြင်း ရပ်မည်</button>
@@ -124,8 +143,8 @@
       <section id="player" class="card hidden">
         <canvas id="wave" class="h-14 w-full cursor-pointer"></canvas>
         <div class="mt-2 flex flex-wrap items-center gap-2">
-          <button id="play" class="h-10 w-10 flex-none rounded-full bg-emerald-500 text-slate-950" aria-label="Play / Pause">▶</button>
-          <span class="text-xs text-slate-400"><span id="time">0:00 / 0:00</span> · <span id="took"></span></span>
+          <button id="play" class="h-10 w-10 flex-none rounded-full bg-red-500 text-white" aria-label="Play / Pause">▶</button>
+          <span class="text-xs text-zinc-400"><span id="time">0:00 / 0:00</span> · <span id="took"></span></span>
           <span class="ml-auto flex gap-1.5">
             <button id="save-wav" class="btn">⬇ WAV ဒေါင်းလုပ်</button>
             <button id="share" class="btn">↗ Share</button>
@@ -134,49 +153,48 @@
       </section>
 
       <details class="card text-sm">
-        <summary class="cursor-pointer font-semibold">🔧 အသံထွက် ပြင်မည်</summary>
-        <form id="dict-form" class="mt-2 flex flex-wrap gap-2">
-          <input id="dict-from" class="min-w-0 flex-1 rounded-lg bg-slate-800 p-1.5" placeholder="မူရင်းစာ (ဥပမာ Facebook)" aria-label="မူရင်းစာ">
-          <input id="dict-to" class="min-w-0 flex-1 rounded-lg bg-slate-800 p-1.5" placeholder="ဖတ်စေချင်သည့်ပုံ (ဖေ့စ်ဘွတ်ခ်)" aria-label="ဖတ်စေချင်သည့်ပုံ">
-          <button class="btn">ထည့်မည်</button>
-        </form>
-        <ul id="dict-list" class="mt-2 space-y-1"></ul>
-      </details>
-
-      <details class="card text-sm">
         <summary class="cursor-pointer font-semibold">⚙ ချိန်ညှိချက်</summary>
         <div class="mt-2 space-y-2">
-          <label class="flex items-center gap-2"><input id="autoplay" type="checkbox" checked class="h-4 w-4 accent-emerald-400"> ▶ ထုတ်ရင်းနားထောင်မည်</label>
-          <label class="flex items-center gap-2"><input id="threads" type="checkbox" class="h-4 w-4 accent-emerald-400"> ⚡ Multi-thread <span id="cores" class="text-slate-500"></span></label>
+          <label class="flex items-center gap-2"><input id="autoplay" type="checkbox" checked class="h-4 w-4 accent-red-500"> ▶ ထုတ်ရင်းနားထောင်မည်</label>
+          <label class="flex items-center gap-2"><input id="threads" type="checkbox" class="h-4 w-4 accent-red-500"> ⚡ Multi-thread <span id="cores" class="text-zinc-500"></span></label>
           <label class="flex items-center gap-2">Backend
-            <select id="backend" class="rounded-lg bg-slate-800 p-1.5">
+            <select id="backend" class="rounded-lg bg-zinc-800 p-1.5">
               <option value="wasm">WASM (အကြံပြု)</option>
               <option value="webgpu">WebGPU (စမ်းသပ်)</option>
             </select>
           </label>
         </div>
       </details>
+
+      <section class="card text-sm">
+        <h3 class="font-semibold">သိထားရမယ့် အချက်</h3>
+        <ul class="mt-1 list-disc space-y-1 pl-5 text-xs text-zinc-400">
+          <li>ပထမဆုံးအကြိမ် မော်ဒယ်ကို ဒေါင်းရပါမယ်။ Wi-Fi နဲ့ ဖွင့်ပါ။ နောက်တစ်ခါကစပြီး ဖုန်းထဲက အသုံးပြုပါမယ်။</li>
+          <li>သင့်စာသားတွေ၊ အသံတွေကို ဤစက်ထဲတွင်သာ လုပ်ဆောင်ပြီး server သို့ မပို့ပါ။</li>
+          <li>AI အသံဖြစ်ကြောင်း ဖော်ပြပေးပါ။ တခြားသူကို အယောင်ဆောင်ဖို့ မသုံးပါနဲ့။</li>
+        </ul>
+      </section>
     </main>
 
-    <!-- ───── Speech to text ───── -->
+    <!-- Speech to text -->
     <main id="panel-stt" class="hidden space-y-3">
       <section class="card text-center">
-        <div id="pulse" class="mb-2 hidden text-rose-400"><span class="inline-block h-3 w-3 animate-ping rounded-full bg-rose-500"></span> <span class="ml-2">နားထောင်နေသည်…</span></div>
-        <div class="mx-auto mb-3 h-1.5 max-w-xs overflow-hidden rounded-full bg-slate-800"><div id="level" class="h-full w-0 bg-rose-400"></div></div>
+        <div id="pulse" class="mb-2 hidden text-red-400"><span class="inline-block h-3 w-3 animate-ping rounded-full bg-red-500"></span> <span class="ml-2">နားထောင်နေသည်…</span></div>
+        <div class="mx-auto mb-3 h-1.5 max-w-xs overflow-hidden rounded-full bg-zinc-800"><div id="level" class="h-full w-0 bg-red-400"></div></div>
         <div class="flex flex-wrap justify-center gap-2">
-          <button id="rec-start" class="rounded-2xl bg-emerald-500 px-6 py-3 font-bold text-slate-950 disabled:opacity-40">🎤 စပြောမည်</button>
-          <button id="rec-stop" disabled class="rounded-2xl bg-rose-500 px-6 py-3 font-bold disabled:opacity-40">⏹ ရပ်မည်</button>
+          <button id="rec-start" class="rounded-xl bg-red-500 px-6 py-3 font-bold text-white disabled:opacity-40">🎤 စပြောမည်</button>
+          <button id="rec-stop" disabled class="rounded-xl bg-zinc-700 px-6 py-3 font-bold disabled:opacity-40">⏹ ရပ်မည်</button>
           <label class="btn flex items-center">📁 အသံဖိုင်တင်မည်<input id="audio-file" type="file" accept="audio/mpeg,audio/wav,audio/mp4,.mp3,.wav,.m4a" class="sr-only"></label>
         </div>
-        <p class="mt-2 text-[11px] text-slate-500">ပထမအကြိမ် ~78 MB ဒေါင်းရပါမည်။</p>
+        <p class="mt-2 text-[11px] text-zinc-500">ပထမအကြိမ် ~78 MB ဒေါင်းရပါမည်။</p>
         <div id="stt-progress" class="mt-2 hidden text-left" aria-live="polite">
-          <div class="h-1.5 overflow-hidden rounded-full bg-slate-800"><div id="stt-bar" class="h-full w-0 bg-emerald-400 transition-all"></div></div>
-          <p id="stt-status" class="mt-1 break-all text-xs text-slate-400"></p>
+          <div class="h-1.5 overflow-hidden rounded-full bg-zinc-800"><div id="stt-bar" class="h-full w-0 bg-red-500 transition-all"></div></div>
+          <p id="stt-status" class="mt-1 break-all text-xs text-zinc-400"></p>
         </div>
       </section>
       <section class="card">
         <label for="transcript" class="text-sm font-semibold">📝 စာသား</label>
-        <textarea id="transcript" rows="8" class="mt-2 w-full resize-y rounded-xl bg-slate-800 p-3" aria-live="polite"></textarea>
+        <textarea id="transcript" rows="8" class="mt-2 w-full resize-y rounded-xl border border-zinc-800 bg-[#0e0e11] p-3" aria-live="polite"></textarea>
         <div class="mt-2 flex gap-2">
           <button id="copy" class="btn">📋 ကူးမည်</button>
           <button id="save-txt" class="btn">⬇ TXT ဒေါင်းလုပ်</button>
@@ -184,25 +202,26 @@
       </section>
     </main>
 
-    <footer class="mt-6 border-t border-slate-800 pt-3 text-xs text-slate-400">
-      <div class="flex flex-wrap items-center gap-2">
-        <button id="clear-storage" class="btn text-slate-100">📦 ဖုန်းထဲ သိမ်းထားတာ / ရှင်းမည်</button>
-        <span id="storage-used"></span>
-      </div>
-      <p class="mt-2">🔒 စာသားနှင့် အသံများကို ဤစက်ထဲတွင်သာ လုပ်ဆောင်ပြီး server သို့ မပို့ပါ။ Model နှင့် library များ ဒေါင်းရန်သာ အင်တာနက် လိုပါသည်။</p>
-      <p class="mt-2 text-[11px]">Credits: <a class="underline" href="https://huggingface.co/YeeNyunn/nara-mini-v1">Nara Mini v1</a> by Nara contributors (<a class="underline" href="https://naraaudio.app">naraaudio.app</a>, Apache-2.0) ·
+    <section class="card mt-3 text-sm">
+      <button id="clear-storage" class="btn w-full text-center">📦 ဖုန်းထဲ သိမ်းထားတာ / ရှင်းမည်</button>
+      <p id="storage-used" class="mt-1 text-center text-xs text-zinc-400"></p>
+    </section>
+
+    <footer class="mt-4 border-t border-zinc-800 pt-3 text-xs text-zinc-400">
+      <p class="font-semibold text-zinc-300">အထူး ကျေးဇူးတင်လွှာ</p>
+      <p class="mt-1 text-[11px]">Credits: <a class="underline" href="https://huggingface.co/YeeNyunn/nara-mini-v1">Nara Mini v1</a> by Nara contributors (<a class="underline" href="https://naraaudio.app">naraaudio.app</a>, Apache-2.0) ·
         <a class="underline" href="https://github.com/kowinhtike/SagaPyaw">SagaPyaw</a> (Apache-2.0) ·
         <a class="underline" href="https://huggingface.co/hexgrad/Kokoro-82M">Kokoro-82M</a> (Apache-2.0) ·
         <a class="underline" href="https://huggingface.co/freococo/myanmar_asr">freococo/myanmar_asr</a>, ONNX export by <a class="underline" href="https://huggingface.co/thura2/freococo-myanmar-asr-onnx">thura2</a> (Apache-2.0) · ONNX Runtime Web</p>
       <details class="mt-2 text-[11px]">
-        <summary class="cursor-pointer text-slate-500">Site owner</summary>
-        <p class="my-1">နမူနာသံ ကြိုထုတ်ထားရန် (model မဒေါင်းဘဲ ▶ နားထောင်နိုင်စေရန်) — ထွက်လာသော samples.json ကို index.html နှင့်အတူ တင်ပါ။</p>
+        <summary class="cursor-pointer text-zinc-500">Site owner</summary>
+        <p class="my-1">နမူနာသံ ကြိုထုတ်ထားရန် — ထွက်လာသော samples.json ကို index.html နှင့်အတူ တင်ပါ။</p>
         <button id="make-samples" class="btn">🎞 samples.json ထုတ်မည်</button>
       </details>
     </footer>
   </div>
 
-  <div id="toast" role="status" class="fixed inset-x-4 bottom-4 z-50 mx-auto hidden max-w-md rounded-xl border border-slate-600 bg-slate-800 p-3 text-center text-sm shadow-xl"></div>
+  <div id="toast" role="status" class="fixed inset-x-4 bottom-4 z-50 mx-auto hidden max-w-md rounded-xl border border-zinc-600 bg-zinc-800 p-3 text-center text-sm shadow-xl"></div>
   <script type="module" src="main.js"></script>
 </body>
 </html>
