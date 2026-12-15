@@ -1,227 +1,513 @@
-<!doctype html>
-<html lang="my">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0a0a0c">
-  <title>Zaw Marn Voice</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    :root { --red:#ff3b30; --red2:#ff7a45; --bg:#0a0a0c; --card:#141417; --line:#2a2a30; }
-    body { font-family:'Pyidaungsu','Noto Sans Myanmar','Padauk','Myanmar Text',system-ui,sans-serif; line-height:1.7; background:var(--bg); }
-    .card { border-radius:.9rem; background:var(--card); border:1px solid var(--line); padding:.85rem; }
-    .chip { border-radius:.6rem; padding:.3rem .7rem; font-size:.8rem; background:#1c1c21; border:1px solid var(--line); color:#d4d4d8; cursor:pointer; white-space:nowrap; }
-    .chip:hover { background:#26262c; }
-    .tag { border-radius:.5rem; padding:.1rem .6rem; font-size:.72rem; background:#1c1c21; border:1px solid var(--line); color:#d4d4d8; }
-    .btn { border-radius:.7rem; padding:.4rem .8rem; background:#25252b; border:1px solid var(--line); cursor:pointer; font-size:.85rem; }
-    .btn:hover { background:#34343c; }
-    .btn:disabled { opacity:.4; cursor:not-allowed; }
-    .gh { margin:.9rem 0 .4rem; font-size:.8rem; color:#a1a1aa; }
-    .vcard { display:flex; align-items:center; gap:.4rem; border-radius:.7rem; border:1px solid var(--line); background:#17171b; padding:.4rem; min-width:0; }
-    .vcard:hover { background:#1e1e23; }
-    .vcard-on { border-color:var(--red); background:rgba(255,59,48,.10); }
-    .vsel { display:flex; flex:1; min-width:0; align-items:center; gap:.4rem; text-align:left; }
-    .pbtn { flex:none; width:1.7rem; height:1.7rem; border-radius:.5rem; background:#2a2a30; font-size:.7rem; display:grid; place-items:center; }
-    .pbtn-on { background:var(--red); color:#fff; }
-    .vname { display:block; font-size:.78rem; font-weight:600; line-height:1.35; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .vnote { display:block; font-size:.62rem; color:#8b8b94; line-height:1.2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .tick { color:var(--red); font-size:.8rem; }
-    :focus-visible, label:focus-within { outline:2px solid var(--red); outline-offset:2px; }
-    /* logo: a "Z" drawn as one voice-line that ends in a sound wave */
-    .logo-word { font-weight:800; font-size:1.35rem; line-height:1.1; letter-spacing:-.01em; color:#fafafa; }
-    .logo-sub { display:flex; align-items:center; gap:.35rem; font-size:.6rem; letter-spacing:.42em; color:var(--red2); font-weight:700; line-height:1; margin-top:.15rem; }
-    .logo-sub i { display:block; height:2px; width:1.4rem; background:linear-gradient(90deg,var(--red),transparent); }
-    .wv { transform-box:fill-box; transform-origin:center; animation:eq 1.3s ease-in-out infinite; }
-    .wv:nth-child(2){animation-delay:.2s} .wv:nth-child(3){animation-delay:.4s}
-    @keyframes eq { 0%,100%{transform:scaleY(1)} 50%{transform:scaleY(.5)} }
-    @media (prefers-reduced-motion:reduce){ .wv{animation:none} }
-    input[type=range]{ accent-color:var(--red); }
-  </style>
-</head>
-<body class="min-h-screen text-zinc-100">
-  <header class="sticky top-0 z-40 border-b border-zinc-800 bg-[#0a0a0c]/95 backdrop-blur">
-    <div class="mx-auto flex max-w-2xl items-center justify-between gap-2 px-3 py-2.5">
-      <div class="flex items-center gap-2.5" aria-label="Zaw Marn Voice">
-        <svg viewBox="0 0 44 44" class="h-10 w-10 flex-none" aria-hidden="true">
-          <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff3b30"/><stop offset="1" stop-color="#ff9a3c"/></linearGradient></defs>
-          <path d="M6 10 Q6 6 10 6 H34 Q38 6 38 10 V28 Q38 32 34 32 H22 L14 39 V32 H10 Q6 32 6 28 Z" fill="url(#lg)"/>
-          <path d="M13 13.5 H26 L13 25.5 H20" fill="none" stroke="#0a0a0c" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <g fill="#0a0a0c">
-            <rect class="wv" x="25" y="19" width="2.8" height="6" rx="1.4"/>
-            <rect class="wv" x="29.4" y="15" width="2.8" height="14" rx="1.4"/>
-            <rect class="wv" x="33.8" y="18" width="2.8" height="8" rx="1.4" transform="translate(-1 0)"/>
-          </g>
-        </svg>
-        <div><div class="logo-word">Zaw Marn</div><div class="logo-sub">VOICE<i></i></div></div>
-      </div>
-      <span class="tag">v1.0</span>
-      <span class="rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 text-[11px] text-red-300">● Offline Ready</span>
-    </div>
-  </header>
+/* Zaw Marn Voice — inference worker (ES module).
+ * TTS: Nara Mini v1 (Burmese) via the SagaPyaw frontend + ONNX Runtime Web; Kokoro-82M (English) via kokoro-js.
+ * STT: ONNX export of freococo/myanmar_asr.
+ */
 
-  <div class="mx-auto max-w-2xl px-3 py-3">
-    <div class="mb-3 flex flex-wrap gap-1.5">
-      <span class="tag">✓ အခမဲ့</span><span class="tag">✓ ဖုန်းထဲမှာပဲ အလုပ်လုပ်</span><span class="tag">✓ Offline ရ</span><span class="tag">✓ မြန်မာ + English</span>
-    </div>
+const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
+const ORT_URL = ORT_BASE + 'ort.webgpu.bundle.min.mjs';
+const KOKORO_URL = 'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm';
+// Burmese G2P + Nara inference (Apache-2.0). A local copy in ./vendor/ wins over the CDN.
+const SAGA_URLS = [
+  './vendor/sagapyaw.mjs',
+  'https://cdn.jsdelivr.net/gh/kowinhtike/SagaPyaw@main/dist/sagapyaw.mjs',
+];
+const NARA_BASE = 'https://huggingface.co/YeeNyunn/nara-mini-v1/resolve/main/onnx/';
+const ASR_BASE = 'https://huggingface.co/thura2/freococo-myanmar-asr-onnx/resolve/main/';
+const MODEL_CACHE = 'zmv-models-v1';
+const RATE = 24000;
 
-    <nav class="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-zinc-900 p-1" role="tablist">
-      <button id="tab-tts" role="tab" aria-selected="true" class="rounded-lg bg-red-500 py-1.5 text-sm font-semibold text-white">🔊 စာ → အသံ</button>
-      <button id="tab-stt" role="tab" aria-selected="false" class="rounded-lg py-1.5 text-sm font-semibold">🎤 အသံ → စာ</button>
-    </nav>
+let ort, saga, nara = null, kokoro = null, asr = null;
+let cancelled = false;
+// Rendered sentences are kept so that regenerating after an edit only renders what changed.
+const pcmCache = new Map();
+let pcmCached = 0;
+const PCM_LIMIT = RATE * 60 * 8; // 8 minutes, about 46 MB
 
-    <!-- Text to speech -->
-    <main id="panel-tts" class="space-y-3">
-      <section class="card">
-        <label for="text" class="sr-only">ဖတ်ရန် စာသား</label>
-        <textarea id="text" rows="6" class="w-full resize-y rounded-xl border border-zinc-800 bg-[#0e0e11] p-3" placeholder="ဒီနေရာမှာ စာရိုက်ပါ…"></textarea>
-        <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-          <label class="chip">📄 TXT ဖိုင်တင်မည်<input id="txt-file" type="file" accept=".txt,text/plain" class="sr-only"></label>
-          <button data-pause="1" class="chip">⏸ [ရပ် 1s]</button>
-          <button data-pause="2" class="chip">⏸ [ရပ် 2s]</button>
-          <button id="clear" class="chip">🧹 အသစ်စမည်</button>
-          <span class="ml-auto text-zinc-400">စာလုံးရေ <b id="count" class="text-zinc-100">0</b></span>
-        </div>
-        <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-          <label class="flex min-w-[200px] flex-1 items-center gap-2 text-zinc-400">အမြန်နှုန်း
-            <input id="speed" type="range" min="0.5" max="2" step="0.1" value="1" class="flex-1">
-            <b id="speed-val" class="w-10 text-right text-zinc-100">1.0x</b>
-          </label>
-          <label class="flex items-center gap-2"><input id="story" type="checkbox" class="h-4 w-4 accent-red-500"> 📖 ဇာတ်လမ်း mode</label>
-        </div>
-        <div id="story-map" class="mt-2 hidden space-y-2 rounded-xl border border-zinc-700 p-3 text-sm"></div>
-        <details class="mt-2 text-sm">
-          <summary class="cursor-pointer text-zinc-400">🔧 အသံထွက် ပြင်မည်</summary>
-          <form id="dict-form" class="mt-2 flex flex-wrap gap-2">
-            <input id="dict-from" class="min-w-0 flex-1 rounded-lg bg-zinc-800 p-1.5" placeholder="မူရင်းစာ (ဥပမာ Facebook)" aria-label="မူရင်းစာ">
-            <input id="dict-to" class="min-w-0 flex-1 rounded-lg bg-zinc-800 p-1.5" placeholder="ဖတ်စေချင်သည့်ပုံ (ဖေ့စ်ဘွတ်ခ်)" aria-label="ဖတ်စေချင်သည့်ပုံ">
-            <button class="btn">ထည့်မည်</button>
-          </form>
-          <ul id="dict-list" class="mt-2 space-y-1"></ul>
-        </details>
-      </section>
+function remember(key, pcm) {
+  pcmCache.set(key, pcm);
+  pcmCached += pcm.length;
+  for (const [k, v] of pcmCache) {
+    if (pcmCached <= PCM_LIMIT) break;
+    pcmCache.delete(k);
+    pcmCached -= v.length;
+  }
+}
+let queue = Promise.resolve();
 
-      <section id="voices" class="card">
-        <div class="flex items-center justify-between gap-2 text-sm">
-          <h2 class="font-semibold">အသံ ရွေးပါ <span class="text-xs font-normal text-zinc-400">— နှိပ်လိုက်ရင် နမူနာ ကြားရမယ်</span></h2>
-        </div>
-        <p class="mt-1 text-xs text-zinc-400">ရွေးထားသည်: <b id="picked" class="text-red-300"></b></p>
-        <div id="voice-list"></div>
-        <details id="custom-box" class="mt-3 rounded-xl border border-dashed border-zinc-600 p-2.5 text-sm">
-          <summary class="cursor-pointer text-zinc-300">🧬 ကိုယ်ပိုင်အသံ ထည့်မည်</summary>
-          <div class="mt-2 space-y-2">
-            <div class="flex gap-2">
-              <input id="custom-name" class="min-w-0 flex-1 rounded-lg bg-zinc-800 p-1.5" placeholder="အသံအမည်" aria-label="အသံအမည်">
-              <select id="custom-base" class="rounded-lg bg-zinc-800 p-1.5" aria-label="Base voice">
-                <option>thazin</option><option>shoon</option><option>ko-banyar</option><option>htet-myat</option>
-              </select>
-            </div>
-            <div class="flex flex-wrap gap-1.5">
-              <label class="chip">⬆ Voice pack / voice.json<input id="pack-files" type="file" multiple accept=".onnx,.json" class="sr-only"></label>
-              <label class="chip">🎙 နမူနာအသံ (pitch match)<input id="ref-file" type="file" accept="audio/*,.m4a" class="sr-only"></label>
-            </div>
-            <p class="text-[11px] leading-snug text-zinc-400">Voice pack = encoder.onnx, decoder.onnx, voice.json။ နမူနာအသံသည် အနိမ့်အမြင့်ကိုသာ တူအောင်ချိန်ပြီး အသံကို clone မလုပ်ပါ။</p>
-          </div>
-        </details>
-        <p class="mt-2 text-[11px] text-amber-400/90">နမူနာ နားထောင်တာ အခမဲ့ပါ။ မြန်မာအသံအသစ်ကို ပထမဆုံးအကြိမ် ထုတ်ရင် model (~181 MB) ဒေါင်းရပါမည်။</p>
-      </section>
+const post = (msg, transfer) => self.postMessage(msg, transfer || []);
 
-      <div>
-        <div class="flex items-stretch gap-2">
-          <button id="generate" class="flex-1 rounded-xl bg-red-500 py-3 text-lg font-bold text-white hover:bg-red-400 disabled:opacity-50">အသံထုတ်မည်</button>
-          <div id="gen-info" class="hidden flex min-w-[5.5rem] flex-none items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 px-3 text-sm tabular-nums text-red-300" aria-live="polite"></div>
-        </div>
-        <div id="tts-progress" class="mt-2 hidden" aria-live="polite">
-          <div class="h-1.5 overflow-hidden rounded-full bg-zinc-800"><div id="tts-bar" class="h-full w-0 bg-red-500 transition-all"></div></div>
-          <p id="tts-status" class="mt-1 break-all text-xs text-zinc-400"></p>
-        </div>
-        <div class="mt-2 flex gap-2">
-          <button id="stop-live" class="btn hidden">⏹ နားထောင်ခြင်း ရပ်မည်</button>
-          <button id="cancel" class="btn hidden">✕ ပယ်ဖျက်မည်</button>
-        </div>
-      </div>
+self.onmessage = ({ data }) => {
+  if (data.type === 'cancel') { cancelled = true; return; }
+  // Jobs run one at a time: ONNX sessions are not re-entrant.
+  queue = queue.then(async () => {
+    try {
+      const handler = { tts: runTTS, stt: runSTT, analyze: runAnalyze, prefetch: runPrefetch, release: releaseAll }[data.type];
+      const result = await handler(data);
+      post({ type: 'done', id: data.id, ...(result || {}) }, result?.wav ? [result.wav] : []);
+    } catch (err) {
+      console.error(err);
+      post({ type: 'error', id: data.id, message: String(err?.message || err) });
+    }
+  });
+};
 
-      <section id="player" class="card hidden">
-        <canvas id="wave" class="h-14 w-full cursor-pointer"></canvas>
-        <div class="mt-2 flex flex-wrap items-center gap-2">
-          <button id="play" class="h-10 w-10 flex-none rounded-full bg-red-500 text-white" aria-label="Play / Pause">▶</button>
-          <span class="text-xs text-zinc-400"><span id="time">0:00 / 0:00</span> · <span id="took"></span></span>
-          <span class="ml-auto flex gap-1.5">
-            <button id="save-wav" class="btn">⬇ WAV ဒေါင်းလုပ်</button>
-            <button id="share" class="btn">↗ Share</button>
-          </span>
-        </div>
-      </section>
+/* ───────────── Loading ───────────── */
 
-      <details class="card text-sm">
-        <summary class="cursor-pointer font-semibold">⚙ ချိန်ညှိချက်</summary>
-        <div class="mt-2 space-y-2">
-          <label class="flex items-center gap-2"><input id="autoplay" type="checkbox" checked class="h-4 w-4 accent-red-500"> ▶ ထုတ်ရင်းနားထောင်မည်</label>
-          <label class="flex items-center gap-2"><input id="threads" type="checkbox" class="h-4 w-4 accent-red-500"> ⚡ Multi-thread <span id="cores" class="text-zinc-500"></span></label>
-          <label class="flex items-center gap-2">Backend
-            <select id="backend" class="rounded-lg bg-zinc-800 p-1.5">
-              <option value="wasm">WASM (အကြံပြု)</option>
-              <option value="webgpu">WebGPU (စမ်းသပ်)</option>
-            </select>
-          </label>
-        </div>
-      </details>
+async function loadORT() {
+  if (ort) return ort;
+  ort = await import(ORT_URL);
+  ort.env.wasm.wasmPaths = ORT_BASE;
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  if (self.name === 'single-thread') ort.env.wasm.numThreads = 1;
+  return ort;
+}
 
-      <section class="card text-sm">
-        <h3 class="font-semibold">သိထားရမယ့် အချက်</h3>
-        <ul class="mt-1 list-disc space-y-1 pl-5 text-xs text-zinc-400">
-          <li>ပထမဆုံးအကြိမ် မော်ဒယ်ကို ဒေါင်းရပါမယ်။ Wi-Fi နဲ့ ဖွင့်ပါ။ နောက်တစ်ခါကစပြီး ဖုန်းထဲက အသုံးပြုပါမယ်။</li>
-          <li>သင့်စာသားတွေ၊ အသံတွေကို ဤစက်ထဲတွင်သာ လုပ်ဆောင်ပြီး server သို့ မပို့ပါ။</li>
-          <li>AI အသံဖြစ်ကြောင်း ဖော်ပြပေးပါ။ တခြားသူကို အယောင်ဆောင်ဖို့ မသုံးပါနဲ့။</li>
-        </ul>
-      </section>
-    </main>
+async function loadSaga() {
+  if (saga) return saga;
+  let last;
+  for (const url of SAGA_URLS) {
+    try { return (saga = await import(url)); } catch (e) { last = e; }
+  }
+  throw new Error('Burmese frontend (sagapyaw.mjs) ကို ဖွင့်မရပါ: ' + last?.message);
+}
 
-    <!-- Speech to text -->
-    <main id="panel-stt" class="hidden space-y-3">
-      <section class="card text-center">
-        <div id="pulse" class="mb-2 hidden text-red-400"><span class="inline-block h-3 w-3 animate-ping rounded-full bg-red-500"></span> <span class="ml-2">နားထောင်နေသည်…</span></div>
-        <div class="mx-auto mb-3 h-1.5 max-w-xs overflow-hidden rounded-full bg-zinc-800"><div id="level" class="h-full w-0 bg-red-400"></div></div>
-        <div class="flex flex-wrap justify-center gap-2">
-          <button id="rec-start" class="rounded-xl bg-red-500 px-6 py-3 font-bold text-white disabled:opacity-40">🎤 စပြောမည်</button>
-          <button id="rec-stop" disabled class="rounded-xl bg-zinc-700 px-6 py-3 font-bold disabled:opacity-40">⏹ ရပ်မည်</button>
-          <label class="btn flex items-center">📁 အသံဖိုင်တင်မည်<input id="audio-file" type="file" accept="audio/mpeg,audio/wav,audio/mp4,.mp3,.wav,.m4a" class="sr-only"></label>
-        </div>
-        <p class="mt-2 text-[11px] text-zinc-500">ပထမအကြိမ် ~78 MB ဒေါင်းရပါမည်။</p>
-        <div id="stt-progress" class="mt-2 hidden text-left" aria-live="polite">
-          <div class="h-1.5 overflow-hidden rounded-full bg-zinc-800"><div id="stt-bar" class="h-full w-0 bg-red-500 transition-all"></div></div>
-          <p id="stt-status" class="mt-1 break-all text-xs text-zinc-400"></p>
-        </div>
-      </section>
-      <section class="card">
-        <label for="transcript" class="text-sm font-semibold">📝 စာသား</label>
-        <textarea id="transcript" rows="8" class="mt-2 w-full resize-y rounded-xl border border-zinc-800 bg-[#0e0e11] p-3" aria-live="polite"></textarea>
-        <div class="mt-2 flex gap-2">
-          <button id="copy" class="btn">📋 ကူးမည်</button>
-          <button id="save-txt" class="btn">⬇ TXT ဒေါင်းလုပ်</button>
-        </div>
-      </section>
-    </main>
+async function cachedBytes(url, label) {
+  const cache = await caches.open(MODEL_CACHE);
+  const hit = await cache.match(url);
+  if (hit) return new Uint8Array(await hit.arrayBuffer());
 
-    <section class="card mt-3 text-sm">
-      <button id="clear-storage" class="btn w-full text-center">📦 ဖုန်းထဲ သိမ်းထားတာ / ရှင်းမည်</button>
-      <p id="storage-used" class="mt-1 text-center text-xs text-zinc-400"></p>
-    </section>
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${label}: download failed (HTTP ${res.status})`);
+  const total = Number(res.headers.get('content-length')) || 0;
+  const reader = res.body.getReader();
+  const parts = [];
+  let got = 0, lastPost = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (cancelled) { await reader.cancel(); throw new Error('cancelled'); }
+    parts.push(value);
+    got += value.length;
+    if (Date.now() - lastPost > 150) {
+      lastPost = Date.now();
+      post({ type: 'download', label, loaded: got, total });
+    }
+  }
+  post({ type: 'download', label, loaded: got, total: got });
+  const blob = new Blob(parts);
+  parts.length = 0;
+  try {
+    await cache.put(url, new Response(blob, { headers: { 'content-length': String(blob.size) } }));
+  } catch (e) {
+    post({ type: 'warn', message: 'Storage ပြည့်နေသဖြင့် model ကို သိမ်းမထားနိုင်ပါ' });
+  }
+  return new Uint8Array(await blob.arrayBuffer());
+}
 
-    <footer class="mt-4 border-t border-zinc-800 pt-3 text-xs text-zinc-400">
-      <p class="font-semibold text-zinc-300">အထူး ကျေးဇူးတင်လွှာ</p>
-      <p class="mt-1 text-[11px]">Credits: <a class="underline" href="https://huggingface.co/YeeNyunn/nara-mini-v1">Nara Mini v1</a> by Nara contributors (<a class="underline" href="https://naraaudio.app">naraaudio.app</a>, Apache-2.0) ·
-        <a class="underline" href="https://github.com/kowinhtike/SagaPyaw">SagaPyaw</a> (Apache-2.0) ·
-        <a class="underline" href="https://huggingface.co/hexgrad/Kokoro-82M">Kokoro-82M</a> (Apache-2.0) ·
-        <a class="underline" href="https://huggingface.co/freococo/myanmar_asr">freococo/myanmar_asr</a>, ONNX export by <a class="underline" href="https://huggingface.co/thura2/freococo-myanmar-asr-onnx">thura2</a> (Apache-2.0) · ONNX Runtime Web</p>
-      <details class="mt-2 text-[11px]">
-        <summary class="cursor-pointer text-zinc-500">Site owner</summary>
-        <p class="my-1">နမူနာသံ ကြိုထုတ်ထားရန် — ထွက်လာသော samples.json ကို index.html နှင့်အတူ တင်ပါ။</p>
-        <button id="make-samples" class="btn">🎞 samples.json ထုတ်မည်</button>
-      </details>
-    </footer>
-  </div>
+async function createSession(bytes, backend) {
+  await loadORT();
+  if (backend === 'webgpu' && navigator.gpu) {
+    try {
+      return await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'] });
+    } catch (e) {
+      post({ type: 'warn', message: 'WebGPU မရသဖြင့် WASM သို့ ပြောင်းပါသည်' });
+    }
+  }
+  return ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+}
 
-  <div id="toast" role="status" class="fixed inset-x-4 bottom-4 z-50 mx-auto hidden max-w-md rounded-xl border border-zinc-600 bg-zinc-800 p-3 text-center text-sm shadow-xl"></div>
-  <script type="module" src="main.js"></script>
-</body>
-</html>
+/** Only one Nara voice stays in memory (each is ~181 MB). */
+async function loadNara(spec, backend) {
+  const key = `${spec.key}|${backend}`;
+  if (nara?.key === key) return nara.synth;
+  if (nara) { await nara.synth.dispose?.(); nara = null; }
+  await loadSaga();
+  await loadORT();
+
+  const get = async (file) => spec.files
+    ? new Uint8Array(await spec.files[file].arrayBuffer())
+    : cachedBytes(`${NARA_BASE}${spec.base}/${file}`, `${spec.base} / ${file}`);
+
+  // A custom style profile replaces only voice.json and reuses the base voice's graphs.
+  const metaBytes = spec.meta ? new Uint8Array(await spec.meta.arrayBuffer()) : await get('voice.json');
+  const meta = JSON.parse(new TextDecoder().decode(metaBytes));
+  const encBytes = await get('encoder.onnx');
+  const encoder = await createSession(encBytes, backend);
+  const decBytes = await get('decoder.onnx');
+  const decoder = await createSession(decBytes, backend);
+  const synth = await saga.SagaSynthesizer.fromSessions(ort, encoder, decoder, meta);
+  nara = { key, synth };
+  return synth;
+}
+
+async function loadKokoro(backend) {
+  const useGPU = backend === 'webgpu' && !!navigator.gpu;
+  const key = useGPU ? 'webgpu' : 'wasm';
+  if (kokoro?.key === key) return kokoro.tts;
+  const { KokoroTTS } = await import(KOKORO_URL);
+  const make = (device, dtype) => KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
+    device, dtype,
+    progress_callback: (p) => {
+      if (p.status === 'progress') post({ type: 'download', label: `Kokoro / ${p.file}`, loaded: p.loaded, total: p.total });
+    },
+  });
+  let tts;
+  try { tts = await make(key, useGPU ? 'fp32' : 'q8'); }
+  catch (e) { if (!useGPU) throw e; tts = await make('wasm', 'q8'); }
+  kokoro = { key, tts };
+  return tts;
+}
+
+async function releaseAll() {
+  await nara?.synth.dispose?.();
+  await asr?.session.release?.();
+  nara = kokoro = asr = null;
+}
+
+/* ───────────── Text preprocessing ───────────── */
+
+function applyDictionary(text, dict) {
+  // Longest match first so a short entry cannot break a longer one.
+  return [...(dict || [])]
+    .filter((d) => d.from)
+    .sort((a, b) => b.from.length - a.from.length)
+    .reduce((t, d) => t.split(d.from).join(d.to), text);
+}
+
+/** "[ရပ် 1s]" (also Burmese digits) becomes a silence segment. */
+function parsePauses(text) {
+  const latin = (s) => s.replace(/[၀-၉]/g, (c) => String(c.charCodeAt(0) - 0x1040));
+  const out = [];
+  const re = /\[\s*ရပ်\s*([0-9၀-၉]+(?:\.[0-9၀-၉]+)?)\s*s?\s*\]/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push({ text: text.slice(last, m.index) });
+    out.push({ pause: Math.min(10, Number(latin(m[1]))) });
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out;
+}
+
+function splitSentences(text, limit = 180) {
+  const clean = text.replace(/[​﻿]/g, '').normalize('NFC');
+  const sentences = clean.match(/[^။!?\n]+[။!?]*/g) || [];
+  const out = [];
+  for (let s of sentences) {
+    s = s.trim();
+    if (!/[\p{L}\p{N}]/u.test(s)) continue;
+    while (s.length > limit) {
+      let cut = Math.max(s.lastIndexOf('၊', limit), s.lastIndexOf(' ', limit));
+      if (cut < limit / 3) {
+        // No punctuation or space: cut before a syllable-initial consonant.
+        cut = limit;
+        while (cut > 1 && !/^[က-အ](?![်္])/.test(s.slice(cut))) cut--;
+        if (cut <= 1) cut = limit;
+      } else cut += 1;
+      out.push(s.slice(0, cut).trim());
+      s = s.slice(cut).trim();
+    }
+    if (s) out.push(s);
+  }
+  return out;
+}
+
+/* ───────────── DSP ───────────── */
+
+/** WSOLA time-stretch: changes duration by `factor` without changing pitch. */
+function stretch(x, factor) {
+  if (Math.abs(factor - 1) < 0.01 || x.length < 2048) return x;
+  const N = 960, hop = N / 2, search = 240;
+  const outLen = Math.round(x.length * factor);
+  const out = new Float32Array(outLen + N);
+  const norm = new Float32Array(outLen + N);
+  const win = Float32Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+  let prev = 0;
+  for (let o = 0; o < outLen; o += hop) {
+    const ideal = Math.min(Math.round(o / factor), Math.max(0, x.length - N));
+    let best = ideal;
+    if (o > 0) {
+      const target = prev + hop; // what would naturally follow the previous frame
+      let bestScore = -Infinity;
+      for (let p = Math.max(0, ideal - search); p <= Math.min(x.length - N, ideal + search); p += 2) {
+        let c = 0, e = 1e-9;
+        for (let i = 0; i < hop; i += 4) {
+          const a = x[p + i];
+          c += a * (x[target + i] || 0);
+          e += a * a;
+        }
+        const score = c / Math.sqrt(e);
+        if (score > bestScore) { bestScore = score; best = p; }
+      }
+    }
+    for (let i = 0; i < N; i++) {
+      out[o + i] += (x[best + i] || 0) * win[i];
+      norm[o + i] += win[i];
+    }
+    prev = best;
+  }
+  for (let i = 0; i < outLen; i++) if (norm[i] > 1e-6) out[i] /= norm[i];
+  return out.slice(0, outLen);
+}
+
+function resample(x, ratio) {
+  if (Math.abs(ratio - 1) < 1e-3) return x;
+  const out = new Float32Array(Math.floor(x.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const p = i * ratio, j = Math.floor(p), f = p - j;
+    out[i] = x[j] * (1 - f) + (x[j + 1] ?? x[j]) * f;
+  }
+  return out;
+}
+
+function shapeVoice(pcm, semitones = 0, speed = 1) {
+  const p = Math.pow(2, semitones / 12);
+  return resample(stretch(pcm, p / speed), p);
+}
+
+function concat(parts) {
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+function normalizePeak(x, target = 0.92) {
+  let peak = 0;
+  for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
+  if (peak < 1e-4) return x;
+  const g = Math.min(target / peak, 8);
+  for (let i = 0; i < x.length; i++) x[i] *= g;
+  return x;
+}
+
+function encodeWav(samples, rate) {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return buf;
+}
+
+/** Median fundamental frequency (Hz) of a reference clip, by autocorrelation. */
+function medianPitch(x, rate) {
+  const N = Math.round(rate * 0.04), minLag = Math.floor(rate / 450), maxLag = Math.ceil(rate / 70);
+  const found = [];
+  for (let s = 0; s + N + maxLag < x.length && s < rate * 30; s += N) {
+    let e = 0;
+    for (let i = 0; i < N; i++) e += x[s + i] ** 2;
+    if (Math.sqrt(e / N) < 0.02) continue;
+    const corr = [];
+    let max = 0;
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      let c = 0, a = 0, b = 0;
+      for (let i = 0; i < N; i++) {
+        c += x[s + i] * x[s + i + lag];
+        a += x[s + i] ** 2;
+        b += x[s + i + lag] ** 2;
+      }
+      corr[lag] = c / Math.sqrt(a * b + 1e-12);
+      max = Math.max(max, corr[lag]);
+    }
+    if (max < 0.6) continue;
+    // Take the first strong peak to avoid picking an octave below.
+    let lag = minLag;
+    while (lag <= maxLag && corr[lag] < 0.9 * max) lag++;
+    while (lag < maxLag && corr[lag + 1] > corr[lag]) lag++;
+    found.push(rate / lag);
+  }
+  found.sort((a, b) => a - b);
+  return found.length ? found[found.length >> 1] : 0;
+}
+
+/* ───────────── TTS job ───────────── */
+
+async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
+  cancelled = false;
+  const units = [];
+  for (const seg of segments) {
+    for (const part of parsePauses(seg.text)) {
+      if (part.pause !== undefined) { units.push({ pause: part.pause }); continue; }
+      for (const s of splitSentences(applyDictionary(part.text, dictionary))) units.push({ text: s, voice: seg.voice });
+    }
+  }
+  const speakable = units.filter((u) => u.text);
+  if (!speakable.length) throw new Error('ဖတ်ရန် စာသား မရှိပါ');
+  if (stream) { // a short first piece means sound starts sooner
+    const first = speakable[0];
+    const [head, ...rest] = splitSentences(first.text, 80);
+    if (rest.length) {
+      const extra = { text: rest.join(' '), voice: first.voice };
+      first.text = head;
+      units.splice(units.indexOf(first) + 1, 0, extra);
+      speakable.splice(1, 0, extra);
+    }
+  }
+  const gap = new Float32Array(Math.round((RATE * 0.2) / speed));
+  const silence = (s) => new Float32Array(Math.round(RATE * s));
+  let sent = 0;
+  // Hand over finished audio in reading order, even though rendering is grouped by model.
+  const flushStream = () => {
+    for (; stream && sent < units.length; sent++) {
+      const u = units[sent];
+      if (u.text && !u.pcm) return;
+      const pcm = u.pause !== undefined ? silence(u.pause)
+        : normalizePeak(concat(units[sent + 1]?.text ? [u.pcm, gap] : [u.pcm]));
+      post({ type: 'chunk', id, pcm }, [pcm.buffer]);
+    }
+  };
+
+  // Render grouped by model so a story does not reload a model on every speaker change.
+  const modelKey = (v) => (v.engine === 'kokoro' ? 'kokoro' : v.key);
+  const order = [...speakable].sort((a, b) => modelKey(a.voice).localeCompare(modelKey(b.voice)));
+  let n = 0;
+  for (const u of order) {
+    await new Promise((r) => setTimeout(r)); // let a cancel message arrive
+    if (cancelled) throw new Error('cancelled');
+    const v = u.voice;
+    const key = [v.engine === 'kokoro' ? v.kokoroVoice : v.key, backend, u.text].join('|');
+    let pcm = pcmCache.get(key);
+    if (!pcm) {
+      if (v.engine === 'kokoro') {
+        const tts = await loadKokoro(backend);
+        pcm = (await tts.generate(u.text, { voice: v.kokoroVoice })).audio;
+      } else {
+        if (/[A-Za-z]{2,}/.test(u.text)) {
+          post({ type: 'warn', message: 'Nara အသံသည် အင်္ဂလိပ်စာလုံးကို ကျော်သွားနိုင်ပါသည်။ "အသံထွက် ပြင်မည်" တွင် မြန်မာလို အစားထိုးပါ' });
+        }
+        const synth = await loadNara(v, backend);
+        post({ type: 'progress', id, done: n, total: speakable.length });
+        pcm = await synth.synthesize(u.text);
+      }
+      pcm = Float32Array.from(pcm);
+      remember(key, pcm);
+    }
+    u.pcm = shapeVoice(pcm, v.semitones, speed * (v.tempo || 1));
+    flushStream();
+    post({ type: 'progress', id, done: ++n, total: speakable.length });
+  }
+  flushStream(); // trailing pauses
+
+  const out = [];
+  units.forEach((u, i) => {
+    if (u.pause !== undefined) out.push(silence(u.pause));
+    else {
+      out.push(u.pcm);
+      if (units[i + 1]?.text) out.push(gap);
+    }
+  });
+  const samples = normalizePeak(concat(out));
+  const peaks = new Float32Array(400);
+  for (let i = 0; i < samples.length; i++) {
+    const b = Math.floor((i * peaks.length) / samples.length);
+    peaks[b] = Math.max(peaks[b], Math.abs(samples[i]));
+  }
+  return { wav: encodeWav(samples, RATE), peaks, seconds: samples.length / RATE };
+}
+
+async function runAnalyze({ samples, rate }) {
+  return { pitch: medianPitch(samples, rate) };
+}
+
+/** Download a voice's model files into the cache without loading them into memory. */
+async function runPrefetch({ model, backend }) {
+  cancelled = false;
+  if (model === 'kokoro') { await loadKokoro(backend); return {}; }
+  const cache = await caches.open(MODEL_CACHE);
+  for (const f of ['voice.json', 'encoder.onnx', 'decoder.onnx']) {
+    const url = `${NARA_BASE}${model}/${f}`;
+    if (!(await cache.match(url))) await cachedBytes(url, `${model} / ${f}`);
+  }
+  return {};
+}
+
+/* ───────────── STT job ───────────── */
+
+function parseVocab(json) {
+  const v = json.vocab ?? json.tokens ?? json;
+  if (Array.isArray(v)) return v;
+  const table = [];
+  for (const [k, val] of Object.entries(v)) {
+    if (typeof val === 'number') table[val] = k;
+    else table[Number(k)] = val;
+  }
+  return table;
+}
+
+function ctcDecode(ids, vocab) {
+  const out = [];
+  let prev = -1;
+  for (const id of ids) {
+    if (id !== prev && id !== 0) {
+      const tok = vocab[id];
+      if (tok !== undefined && !/^<.*>$|^\[.*\]$/.test(tok)) out.push(tok);
+    }
+    prev = id;
+  }
+  return out.join('').replace(/[|▁]/g, ' ').trim();
+}
+
+/** Accepts per-frame ids, or [1, T, V] scores (argmax taken here). */
+function toIds(tensor) {
+  const { data, dims, type } = tensor;
+  if (!type.startsWith('float')) return Array.from(data, Number);
+  const V = dims[dims.length - 1];
+  const ids = [];
+  for (let t = 0; t * V < data.length; t++) {
+    let best = 0;
+    for (let k = 1; k < V; k++) if (data[t * V + k] > data[t * V + best]) best = k;
+    ids.push(best);
+  }
+  return ids;
+}
+
+/** Split long audio near the quietest point between 12 s and 20 s. */
+function chunkAudio(x, rate = 16000) {
+  const chunks = [];
+  let start = 0;
+  while (x.length - start > rate * 20) {
+    let best = start + rate * 12, bestE = Infinity;
+    for (let p = start + rate * 12; p < start + rate * 20; p += rate / 10) {
+      let e = 0;
+      for (let i = 0; i < rate / 10; i++) e += x[p + i] ** 2;
+      if (e < bestE) { bestE = e; best = p + rate / 20; }
+    }
+    chunks.push(x.subarray(start, best));
+    start = best;
+  }
+  chunks.push(x.subarray(start));
+  return chunks;
+}
+
+async function runSTT({ id, samples, backend }) {
+  cancelled = false;
+  if (!asr) {
+    const vocabBytes = await cachedBytes(ASR_BASE + 'vocab.json', 'ASR / vocab.json');
+    const model = await cachedBytes(ASR_BASE + 'freococo.onnx', 'ASR / freococo.onnx');
+    asr = {
+      vocab: parseVocab(JSON.parse(new TextDecoder().decode(vocabBytes))),
+      session: await createSession(model, backend),
+    };
+  }
+  const chunks = chunkAudio(samples);
+  const texts = [];
+  for (let i = 0; i < chunks.length; i++) {
+    await new Promise((r) => setTimeout(r));
+    if (cancelled) throw new Error('cancelled');
+    const c = chunks[i];
+    if (c.length >= 8000) { // the model returns nothing under 0.5 s
+      const input = new ort.Tensor('float32', Float32Array.from(c), [1, c.length]);
+      const out = await asr.session.run({ [asr.session.inputNames[0]]: input });
+      texts.push(ctcDecode(toIds(out[asr.session.outputNames[0]]), asr.vocab));
+    }
+    post({ type: 'progress', id, done: i + 1, total: chunks.length });
+  }
+  return { text: texts.filter(Boolean).join(' ') };
+}
