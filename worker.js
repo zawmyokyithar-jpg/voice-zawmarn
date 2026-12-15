@@ -1,328 +1,457 @@
-// Zaw Marn Voice - worker.js (module worker)
-// Heavy work only: model loading, text normalization, synthesis, WAV encoding, STT.
+/* Zaw Marn Voice — inference worker (ES module).
+ * TTS: Nara Mini v1 (Burmese) via the SagaPyaw frontend + ONNX Runtime Web; Kokoro-82M (English) via kokoro-js.
+ * STT: ONNX export of freococo/myanmar_asr.
+ */
 
-const TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.0/+esm';
+const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
+const ORT_URL = ORT_BASE + 'ort.webgpu.bundle.min.mjs';
 const KOKORO_URL = 'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm';
-const OUT_SR = 24000;
+// Burmese G2P + Nara inference (Apache-2.0). A local copy in ./vendor/ wins over the CDN.
+const SAGA_URLS = [
+  './vendor/sagapyaw.mjs',
+  'https://cdn.jsdelivr.net/gh/kowinhtike/SagaPyaw@main/dist/sagapyaw.mjs',
+];
+const NARA_BASE = 'https://huggingface.co/YeeNyunn/nara-mini-v1/resolve/main/onnx/';
+const ASR_BASE = 'https://huggingface.co/thura2/freococo-myanmar-asr-onnx/resolve/main/';
+const MODEL_CACHE = 'zmv-models-v1';
+const RATE = 24000;
 
-let T = null;                       // transformers.js module
-let kokoro = null, stt = null;
-let loaded = { mya: '', kokoro: '', stt: '' };
+let ort, saga, nara = null, kokoro = null, asr = null;
+let cancelled = false;
+let queue = Promise.resolve();
 
-const post = (type, data = {}, transfer = []) => self.postMessage({ type, ...data }, transfer);
-const progressCb = (stage) => (p) => {
-  if (p.status === 'progress' && p.file) post('progress', { stage, file: p.file, progress: p.progress || 0 });
+const post = (msg, transfer) => self.postMessage(msg, transfer || []);
+
+self.onmessage = ({ data }) => {
+  if (data.type === 'cancel') { cancelled = true; return; }
+  // Jobs run one at a time: ONNX sessions are not re-entrant.
+  queue = queue.then(async () => {
+    try {
+      const handler = { tts: runTTS, stt: runSTT, analyze: runAnalyze, release: releaseAll }[data.type];
+      const result = await handler(data);
+      post({ type: 'done', id: data.id, ...(result || {}) }, result?.wav ? [result.wav] : []);
+    } catch (err) {
+      console.error(err);
+      post({ type: 'error', id: data.id, message: String(err?.message || err) });
+    }
+  });
 };
 
-async function lib() {
-  if (!T) {
-    T = await import(TRANSFORMERS_URL);
-    T.env.allowLocalModels = false;
-    T.env.useBrowserCache = true;               // Cache API ("transformers-cache") => offline after first download
-    try { T.env.backends.onnx.wasm.numThreads = 1; } catch (_) {} // no SharedArrayBuffer on many phones
-  }
-  return T;
-}
+/* ───────────── Loading ───────────── */
 
-// ---------------------------------------------------------------- engines
-const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/';
-const MYA_SR = 16000;                       // MMS-TTS sampling rate
-let ort = null, myaSess = null, myaVocab = null, myaBlank = 0;
-
-async function getOrt() {
-  if (!ort) {
-    ort = await import(ORT_BASE + 'ort.wasm.min.mjs');
-    ort.env.wasm.wasmPaths = ORT_BASE;
-    ort.env.wasm.numThreads = 1;
-  }
+async function loadORT() {
+  if (ort) return ort;
+  ort = await import(ORT_URL);
+  ort.env.wasm.wasmPaths = ORT_BASE;
+  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
   return ort;
 }
 
-// Download once, keep in Cache API ("zmv-models") => works offline afterwards
-async function fetchCached(url, stage) {
-  const cache = await caches.open('zmv-models');
-  let res = await cache.match(url);
-  if (res) return res;
-  const net = await fetch(url);
-  if (!net.ok) throw new Error(url + ' → HTTP ' + net.status);
-  const total = +net.headers.get('content-length') || 0;
-  const reader = net.body.getReader(), parts = [];
-  let got = 0, last = 0;
+async function loadSaga() {
+  if (saga) return saga;
+  let last;
+  for (const url of SAGA_URLS) {
+    try { return (saga = await import(url)); } catch (e) { last = e; }
+  }
+  throw new Error('Burmese frontend (sagapyaw.mjs) ကို ဖွင့်မရပါ: ' + last?.message);
+}
+
+async function cachedBytes(url, label) {
+  const cache = await caches.open(MODEL_CACHE);
+  const hit = await cache.match(url);
+  if (hit) return new Uint8Array(await hit.arrayBuffer());
+
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${label}: download failed (HTTP ${res.status})`);
+  const total = Number(res.headers.get('content-length')) || 0;
+  const reader = res.body.getReader();
+  const parts = [];
+  let got = 0, lastPost = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    parts.push(value); got += value.length;
-    if (performance.now() - last > 200) {
-      last = performance.now();
-      post('progress', { stage, file: url.split('/').pop(), progress: total ? got / total * 100 : 0, mb: got / 1048576 });
+    if (cancelled) { await reader.cancel(); throw new Error('cancelled'); }
+    parts.push(value);
+    got += value.length;
+    if (Date.now() - lastPost > 150) {
+      lastPost = Date.now();
+      post({ type: 'download', label, loaded: got, total });
     }
   }
-  await cache.put(url, new Response(new Blob(parts), { headers: { 'content-type': net.headers.get('content-type') || 'application/octet-stream' } }));
-  return cache.match(url);
-}
-
-async function ensureMya(cfg) {
-  const base = (cfg.myaBase || '').replace(/\/$/, '');
-  if (!base) throw new Error('Burmese TTS folder URL မထည့်ရသေးပါ (Model settings)။');
-  if (myaSess && loaded.mya === base) return;
-  post('status', { text: 'Burmese TTS မော်ဒယ် ဖွင့်နေသည်…' });
+  post({ type: 'download', label, loaded: got, total: got });
+  const blob = new Blob(parts);
+  parts.length = 0;
   try {
-    const o = await getOrt();
-    const vocab = new Map();
-    const tokText = await (await fetchCached(base + '/tokens.txt', 'Burmese tokens')).text();
-    for (const raw of tokText.split('\n')) {
-      const line = raw.replace(/\r$/, '');
-      const i = line.lastIndexOf(' ');
-      if (i < 0) continue;
-      const id = parseInt(line.slice(i + 1), 10);
-      if (Number.isNaN(id)) continue;
-      vocab.set(line.slice(0, i) || ' ', id);
-    }
-    const buf = await (await fetchCached(base + '/model.onnx', 'Burmese TTS')).arrayBuffer();
-    post('status', { text: 'Burmese TTS session တည်ဆောက်နေသည်… (ခဏစောင့်ပါ)' });
-    myaSess = await o.InferenceSession.create(new Uint8Array(buf), { executionProviders: ['wasm'] });
-    myaVocab = vocab; myaBlank = vocab.has('_') ? vocab.get('_') : 0;
-    loaded.mya = base;
+    await cache.put(url, new Response(blob, { headers: { 'content-length': String(blob.size) } }));
   } catch (e) {
-    myaSess = null;
-    throw new Error('Burmese TTS ဖွင့်မရပါ: ' + (e.message || e));
+    post({ type: 'warn', message: 'Storage ပြည့်နေသဖြင့် model ကို သိမ်းမထားနိုင်ပါ' });
   }
+  return new Uint8Array(await blob.arrayBuffer());
 }
 
-async function runMya(text, lengthScale) {
-  const o = await getOrt();
-  const ids = [];
-  for (const ch of text.toLowerCase()) { const id = myaVocab.get(ch); if (id !== undefined) ids.push(myaBlank, id); }
-  if (!ids.length) return new Float32Array(0);
-  ids.push(myaBlank);
-  const i64 = (a) => BigInt64Array.from(a, (v) => BigInt(v));
-  const feeds = {
-    x: new o.Tensor('int64', i64(ids), [1, ids.length]),
-    x_length: new o.Tensor('int64', i64([ids.length]), [1]),
-    noise_scale: new o.Tensor('float32', Float32Array.from([0.667]), [1]),
-    length_scale: new o.Tensor('float32', Float32Array.from([lengthScale]), [1]),
-    noise_scale_w: new o.Tensor('float32', Float32Array.from([0.8]), [1]),
-    sid: new o.Tensor('int64', i64([0]), [1]),
-  };
-  const f = {};
-  for (const n of myaSess.inputNames) {
-    if (!(n in feeds)) throw new Error('model input မသိပါ: ' + n + ' (inputs: ' + myaSess.inputNames.join(', ') + ')');
-    f[n] = feeds[n];
+async function createSession(bytes, backend) {
+  await loadORT();
+  if (backend === 'webgpu' && navigator.gpu) {
+    try {
+      return await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'] });
+    } catch (e) {
+      post({ type: 'warn', message: 'WebGPU မရသဖြင့် WASM သို့ ပြောင်းပါသည်' });
+    }
   }
-  const out = await myaSess.run(f);
-  const y = out.y || out[myaSess.outputNames[0]];
-  return y.data;
+  return ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
 }
 
-async function ensureKokoro(cfg) {
-  if (kokoro && loaded.kokoro === cfg.kokoroModel) return;
-  post('status', { text: 'Kokoro (English) မော်ဒယ် ဖွင့်နေသည်…' });
+/** Only one Nara voice stays in memory (each is ~181 MB). */
+async function loadNara(spec, backend) {
+  const key = `${spec.key}|${backend}`;
+  if (nara?.key === key) return nara.synth;
+  if (nara) { await nara.synth.dispose?.(); nara = null; }
+  await loadSaga();
+  await loadORT();
+
+  const get = async (file) => spec.files
+    ? new Uint8Array(await spec.files[file].arrayBuffer())
+    : cachedBytes(`${NARA_BASE}${spec.base}/${file}`, `${spec.base} / ${file}`);
+
+  // A custom style profile replaces only voice.json and reuses the base voice's graphs.
+  const metaBytes = spec.meta ? new Uint8Array(await spec.meta.arrayBuffer()) : await get('voice.json');
+  const meta = JSON.parse(new TextDecoder().decode(metaBytes));
+  const encBytes = await get('encoder.onnx');
+  const encoder = await createSession(encBytes, backend);
+  const decBytes = await get('decoder.onnx');
+  const decoder = await createSession(decBytes, backend);
+  const synth = await saga.SagaSynthesizer.fromSessions(ort, encoder, decoder, meta);
+  nara = { key, synth };
+  return synth;
+}
+
+async function loadKokoro(backend) {
+  const useGPU = backend === 'webgpu' && !!navigator.gpu;
+  const key = useGPU ? 'webgpu' : 'wasm';
+  if (kokoro?.key === key) return kokoro.tts;
   const { KokoroTTS } = await import(KOKORO_URL);
-  kokoro = await KokoroTTS.from_pretrained(cfg.kokoroModel, { dtype: 'q8', device: 'wasm', progress_callback: progressCb('Kokoro') });
-  loaded.kokoro = cfg.kokoroModel;
+  const make = (device, dtype) => KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
+    device, dtype,
+    progress_callback: (p) => {
+      if (p.status === 'progress') post({ type: 'download', label: `Kokoro / ${p.file}`, loaded: p.loaded, total: p.total });
+    },
+  });
+  let tts;
+  try { tts = await make(key, useGPU ? 'fp32' : 'q8'); }
+  catch (e) { if (!useGPU) throw e; tts = await make('wasm', 'q8'); }
+  kokoro = { key, tts };
+  return tts;
 }
 
-async function ensureStt(cfg) {
-  if (stt && loaded.stt === cfg.sttModel) return;
-  post('status', { text: 'Whisper (STT) မော်ဒယ် ဖွင့်နေသည်…' });
-  const { pipeline } = await lib();
-  stt = await pipeline('automatic-speech-recognition', cfg.sttModel, { device: 'wasm', dtype: 'q8', progress_callback: progressCb('Whisper') });
-  loaded.stt = cfg.sttModel;
+async function releaseAll() {
+  await nara?.synth.dispose?.();
+  await asr?.session.release?.();
+  nara = kokoro = asr = null;
 }
 
-// ---------------------------------------------------------------- text normalization (Myanmar)
-const MM = /[\u1000-\u109F]/;
-const SPEAKABLE = /[\p{L}\p{N}\p{M}]/u;
-const D = ['သုည', 'တစ်', 'နှစ်', 'သုံး', 'လေး', 'ငါး', 'ခြောက်', 'ခုနစ်', 'ရှစ်', 'ကိုး'];
+/* ───────────── Text preprocessing ───────────── */
 
-function numWords(s) {
-  if (s.length > 7 || (s.length > 1 && s[0] === '0')) return [...s].map(d => D[+d]).join('');
-  let n = +s;
-  if (n === 0) return D[0];
-  const units = [[1e6, 'သန်း'], [1e5, 'သိန်း'], [1e4, 'သောင်း'], [1e3, 'ထောင်'], [100, 'ရာ'], [10, 'ဆယ်']];
-  let out = '';
-  for (const [v, w] of units) {
-    const q = Math.floor(n / v);
-    if (q > 0) {
-      n %= v;
-      let word = D[q] + w;
-      if (n > 0) word = word.replace(/ဆယ်$/, 'ဆယ့်').replace(/ရာ$/, 'ရာ့').replace(/ထောင်$/, 'ထောင့်');
-      out += word;
-    }
-  }
-  if (n > 0) out += D[n];
-  return out;
+function applyDictionary(text, dict) {
+  // Longest match first so a short entry cannot break a longer one.
+  return [...(dict || [])]
+    .filter((d) => d.from)
+    .sort((a, b) => b.from.length - a.from.length)
+    .reduce((t, d) => t.split(d.from).join(d.to), text);
 }
 
-function applyDict(text, dictText) {
-  if (!dictText) return text;
-  for (const line of dictText.split('\n')) {
-    const i = line.indexOf('=');
-    if (i < 1) continue;
-    const from = line.slice(0, i).trim(), to = line.slice(i + 1).trim();
-    if (from) text = text.split(from).join(to);
-  }
-  return text;
-}
-
-function normalizeMy(text) {
-  text = text.normalize('NFC').replace(/[\u200B\uFEFF]/g, '');
-  text = text.replace(/[၀-၉]/g, c => String('၀၁၂၃၄၅၆၇၈၉'.indexOf(c)));
-  text = text.replace(/\d+/g, m => numWords(m));
-  text = text.replace(/၊/g, ', ').replace(/။/g, '. ');
-  return text.replace(/\s+/g, ' ').trim();
-}
-
-// Splits into [{pause:sec}|{text}] pieces (pause tags + sentences, long sentences chunked)
-function tokenize(text, dictText) {
-  text = applyDict(text, dictText);
-  const parts = text.split(/(\[\s*ရပ်\s*\d+(?:\.\d+)?\s*s\s*\])/);
+/** "[ရပ် 1s]" (also Burmese digits) becomes a silence segment. */
+function parsePauses(text) {
+  const latin = (s) => s.replace(/[၀-၉]/g, (c) => String(c.charCodeAt(0) - 0x1040));
   const out = [];
-  for (const p of parts) {
-    const m = p.match(/^\[\s*ရပ်\s*(\d+(?:\.\d+)?)\s*s\s*\]$/);
-    if (m) { out.push({ pause: Math.min(10, parseFloat(m[1])) }); continue; }
-    const sentences = p.split(/(?<=[။\.!?؟])\s*|\n+/);
-    for (let s of sentences) {
-      s = s.trim();
-      if (!SPEAKABLE.test(s)) continue;
-      while (s.length > 220) {                      // keep VITS/Kokoro inputs short
-        let cut = Math.max(s.lastIndexOf('၊', 200), s.lastIndexOf(',', 200), s.lastIndexOf(' ', 200));
-        if (cut < 60) cut = 200;
-        out.push({ text: s.slice(0, cut + 1) });
-        s = s.slice(cut + 1).trim();
-      }
-      if (s) out.push({ text: s });
+  const re = /\[\s*ရပ်\s*([0-9၀-၉]+(?:\.[0-9၀-၉]+)?)\s*s?\s*\]/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push({ text: text.slice(last, m.index) });
+    out.push({ pause: Math.min(10, Number(latin(m[1]))) });
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out;
+}
+
+function splitSentences(text, limit = 180) {
+  const clean = text.replace(/[​﻿]/g, '').normalize('NFC');
+  const sentences = clean.match(/[^။!?\n]+[။!?]*/g) || [];
+  const out = [];
+  for (let s of sentences) {
+    s = s.trim();
+    if (!/[\p{L}\p{N}]/u.test(s)) continue;
+    while (s.length > limit) {
+      let cut = Math.max(s.lastIndexOf('၊', limit), s.lastIndexOf(' ', limit));
+      if (cut < limit / 3) {
+        // No punctuation or space: cut before a syllable-initial consonant.
+        cut = limit;
+        while (cut > 1 && !/^[က-အ](?![်္])/.test(s.slice(cut))) cut--;
+        if (cut <= 1) cut = limit;
+      } else cut += 1;
+      out.push(s.slice(0, cut).trim());
+      s = s.slice(cut).trim();
     }
+    if (s) out.push(s);
   }
   return out;
 }
 
-// ---------------------------------------------------------------- DSP helpers
-function resample(x, from, to) {
-  if (from === to) return x;
-  const n = Math.max(1, Math.floor(x.length * to / from));
-  const y = new Float32Array(n), r = from / to;
-  for (let i = 0; i < n; i++) {
-    const p = i * r, i0 = Math.floor(p), i1 = Math.min(i0 + 1, x.length - 1), f = p - i0;
-    y[i] = x[i0] * (1 - f) + x[i1] * f;
+/* ───────────── DSP ───────────── */
+
+/** WSOLA time-stretch: changes duration by `factor` without changing pitch. */
+function stretch(x, factor) {
+  if (Math.abs(factor - 1) < 0.01 || x.length < 2048) return x;
+  const N = 960, hop = N / 2, search = 240;
+  const outLen = Math.round(x.length * factor);
+  const out = new Float32Array(outLen + N);
+  const norm = new Float32Array(outLen + N);
+  const win = Float32Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+  let prev = 0;
+  for (let o = 0; o < outLen; o += hop) {
+    const ideal = Math.min(Math.round(o / factor), Math.max(0, x.length - N));
+    let best = ideal;
+    if (o > 0) {
+      const target = prev + hop; // what would naturally follow the previous frame
+      let bestScore = -Infinity;
+      for (let p = Math.max(0, ideal - search); p <= Math.min(x.length - N, ideal + search); p += 2) {
+        let c = 0, e = 1e-9;
+        for (let i = 0; i < hop; i += 4) {
+          const a = x[p + i];
+          c += a * (x[target + i] || 0);
+          e += a * a;
+        }
+        const score = c / Math.sqrt(e);
+        if (score > bestScore) { bestScore = score; best = p; }
+      }
+    }
+    for (let i = 0; i < N; i++) {
+      out[o + i] += (x[best + i] || 0) * win[i];
+      norm[o + i] += win[i];
+    }
+    prev = best;
   }
-  return y;
+  for (let i = 0; i < outLen; i++) if (norm[i] > 1e-6) out[i] /= norm[i];
+  return out.slice(0, outLen);
 }
 
-// Simple overlap-add time stretch (rate > 1 = faster). Basic quality; may add slight artifacts.
-function stretch(x, rate, sr) {
-  const win = Math.floor(sr * 0.04), hopS = win >> 1, hopA = Math.max(1, Math.round(hopS * rate));
-  const n = Math.floor((x.length - win) / hopA) + 1;
-  if (n < 2) return x;
-  const out = new Float32Array(hopS * (n - 1) + win), norm = new Float32Array(out.length);
-  const hann = new Float32Array(win);
-  for (let j = 0; j < win; j++) hann[j] = 0.5 - 0.5 * Math.cos(2 * Math.PI * j / (win - 1));
-  for (let i = 0; i < n; i++) {
-    const a = i * hopA, s = i * hopS;
-    for (let j = 0; j < win; j++) { out[s + j] += x[a + j] * hann[j]; norm[s + j] += hann[j]; }
+function resample(x, ratio) {
+  if (Math.abs(ratio - 1) < 1e-3) return x;
+  const out = new Float32Array(Math.floor(x.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const p = i * ratio, j = Math.floor(p), f = p - j;
+    out[i] = x[j] * (1 - f) + (x[j + 1] ?? x[j]) * f;
   }
-  for (let i = 0; i < out.length; i++) if (norm[i] > 1e-6) out[i] /= norm[i];
   return out;
 }
 
-function concat(chunks) {
-  let len = 0; for (const c of chunks) len += c.length;
-  const out = new Float32Array(len); let o = 0;
-  for (const c of chunks) { out.set(c, o); o += c.length; }
+function shapeVoice(pcm, semitones = 0, speed = 1) {
+  const p = Math.pow(2, semitones / 12);
+  return resample(stretch(pcm, p / speed), p);
+}
+
+function concat(parts) {
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
   return out;
 }
 
-function encodeWav(f32, sr) {
-  const buf = new ArrayBuffer(44 + f32.length * 2), v = new DataView(buf);
-  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-  w(0, 'RIFF'); v.setUint32(4, 36 + f32.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
-  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-  w(36, 'data'); v.setUint32(40, f32.length * 2, true);
-  let o = 44;
-  for (let i = 0; i < f32.length; i++, o += 2) {
-    const s = Math.max(-1, Math.min(1, f32[i]));
-    v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+function normalizePeak(x, target = 0.92) {
+  let peak = 0;
+  for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
+  if (peak < 1e-4) return x;
+  const g = Math.min(target / peak, 8);
+  for (let i = 0; i < x.length; i++) x[i] *= g;
+  return x;
+}
+
+function encodeWav(samples, rate) {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
   }
   return buf;
 }
 
-// ---------------------------------------------------------------- synthesis
-async function synthPiece(text, voice, speed) {
-  const clamp = (x) => Math.max(0.5, Math.min(2, x));
-  if (MM.test(text)) {
-    const f = voice.pitch || 1;
-    const y = await runMya(normalizeMy(text), Math.max(0.3, Math.min(3, f / speed)));
-    return resample(y, MYA_SR * f, OUT_SR);          // pitch x f; tempo compensated through length_scale
+/** Median fundamental frequency (Hz) of a reference clip, by autocorrelation. */
+function medianPitch(x, rate) {
+  const N = Math.round(rate * 0.04), minLag = Math.floor(rate / 450), maxLag = Math.ceil(rate / 70);
+  const found = [];
+  for (let s = 0; s + N + maxLag < x.length && s < rate * 30; s += N) {
+    let e = 0;
+    for (let i = 0; i < N; i++) e += x[s + i] ** 2;
+    if (Math.sqrt(e / N) < 0.02) continue;
+    const corr = [];
+    let max = 0;
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      let c = 0, a = 0, b = 0;
+      for (let i = 0; i < N; i++) {
+        c += x[s + i] * x[s + i + lag];
+        a += x[s + i] ** 2;
+        b += x[s + i + lag] ** 2;
+      }
+      corr[lag] = c / Math.sqrt(a * b + 1e-12);
+      max = Math.max(max, corr[lag]);
+    }
+    if (max < 0.6) continue;
+    // Take the first strong peak to avoid picking an octave below.
+    let lag = minLag;
+    while (lag <= maxLag && corr[lag] < 0.9 * max) lag++;
+    while (lag < maxLag && corr[lag + 1] > corr[lag]) lag++;
+    found.push(rate / lag);
   }
-  const f = voice.enPitch || 1;
-  const r = await kokoro.generate(text, { voice: voice.kokoro || 'af_heart', speed: clamp(speed / f) });
-  let a = r.audio;
-  const sr = r.sampling_rate || OUT_SR;
-  if (f !== 1) a = resample(a, sr * f, OUT_SR); else a = resample(a, sr, OUT_SR);
-  return a;
+  found.sort((a, b) => a - b);
+  return found.length ? found[found.length >> 1] : 0;
 }
 
-async function synth(segments, speed, dict, cfg, id) {
-  const all = segments.map(s => s.text).join('\n');
-  const stripped = all.replace(/\[\s*ရပ်\s*[\d.]+\s*s\s*\]/g, '');
-  if (MM.test(stripped)) await ensureMya(cfg);
-  if (/[A-Za-z]/.test(stripped.replace(/[\u1000-\u109F]/g, ''))) await ensureKokoro(cfg);
+/* ───────────── TTS job ───────────── */
 
-  const jobs = [];
+async function runTTS({ id, segments, dictionary, speed, backend }) {
+  cancelled = false;
+  const units = [];
   for (const seg of segments) {
-    for (const p of tokenize(seg.text, dict)) jobs.push({ ...p, voice: seg.voice });
-    jobs.push({ pause: 0.25 });
+    for (const part of parsePauses(seg.text)) {
+      if (part.pause !== undefined) { units.push({ pause: part.pause }); continue; }
+      for (const s of splitSentences(applyDictionary(part.text, dictionary))) units.push({ text: s, voice: seg.voice });
+    }
   }
-  const speakable = jobs.filter(j => j.text).length;
-  if (!speakable) throw new Error('ဖတ်ရန် စာမရှိပါ။');
+  const speakable = units.filter((u) => u.text);
+  if (!speakable.length) throw new Error('ဖတ်ရန် စာသား မရှိပါ');
 
-  const chunks = []; let done = 0;
-  for (const j of jobs) {
-    if (j.pause) { chunks.push(new Float32Array(Math.floor(j.pause * OUT_SR))); continue; }
-    chunks.push(await synthPiece(j.text, j.voice, speed));
-    post('gen-progress', { id, done: ++done, total: speakable });
+  // Render grouped by model so a story does not reload a model on every speaker change.
+  const modelKey = (v) => (v.engine === 'kokoro' ? 'kokoro' : v.key);
+  const order = [...speakable].sort((a, b) => modelKey(a.voice).localeCompare(modelKey(b.voice)));
+  let n = 0;
+  for (const u of order) {
+    await new Promise((r) => setTimeout(r)); // let a cancel message arrive
+    if (cancelled) throw new Error('cancelled');
+    const v = u.voice;
+    let pcm;
+    if (v.engine === 'kokoro') {
+      const tts = await loadKokoro(backend);
+      pcm = (await tts.generate(u.text, { voice: v.kokoroVoice })).audio;
+    } else {
+      if (/[A-Za-z]{2,}/.test(u.text)) {
+        post({ type: 'warn', message: 'Nara အသံသည် အင်္ဂလိပ်စာလုံးကို ကျော်သွားနိုင်ပါသည်။ "အသံထွက် ပြင်မည်" တွင် မြန်မာလို အစားထိုးပါ' });
+      }
+      const synth = await loadNara(v, backend);
+      post({ type: 'progress', id, done: n, total: speakable.length });
+      pcm = await synth.synthesize(u.text);
+    }
+    u.pcm = shapeVoice(Float32Array.from(pcm), v.semitones, speed);
+    post({ type: 'progress', id, done: ++n, total: speakable.length });
   }
-  const pcm = concat(chunks);
-  return encodeWav(pcm, OUT_SR);
+
+  const gap = new Float32Array(Math.round((RATE * 0.2) / speed));
+  const out = [];
+  units.forEach((u, i) => {
+    if (u.pause !== undefined) out.push(new Float32Array(Math.round(RATE * u.pause)));
+    else {
+      out.push(u.pcm);
+      if (units[i + 1]?.text) out.push(gap);
+    }
+  });
+  const samples = normalizePeak(concat(out));
+  const peaks = new Float32Array(400);
+  for (let i = 0; i < samples.length; i++) {
+    const b = Math.floor((i * peaks.length) / samples.length);
+    peaks[b] = Math.max(peaks[b], Math.abs(samples[i]));
+  }
+  return { wav: encodeWav(samples, RATE), peaks, seconds: samples.length / RATE };
 }
 
-// ---------------------------------------------------------------- message loop (sequential)
-async function handle(msg) {
-  switch (msg.type) {
-    case 'tts': {
-      post('status', { text: 'အသံထုတ်နေသည်…' });
-      const wav = await synth(msg.segments, msg.speed, msg.dict, msg.config, msg.id);
-      post('tts-result', { id: msg.id, wav }, [wav]);
-      post('status', { text: 'ပြီးပါပြီ ✔' });
-      break;
-    }
-    case 'stt': {
-      await ensureStt(msg.config);
-      post('status', { text: 'စာသားပြောင်းနေသည်…' });
-      const out = await stt(msg.audio, {
-        language: msg.config.sttLang || 'burmese', task: 'transcribe',
-        chunk_length_s: 30, stride_length_s: 5, return_timestamps: false,
-      });
-      post('stt-result', { id: msg.id, text: (out.text || '').trim() });
-      break;
-    }
-    case 'prepare': {
-      if (msg.what.mya) await ensureMya(msg.config);
-      if (msg.what.kokoro) await ensureKokoro(msg.config);
-      if (msg.what.stt) await ensureStt(msg.config);
-      post('prepare-done', { id: msg.id });
-      break;
-    }
-    case 'reset':
-      myaSess = null; myaVocab = null; kokoro = stt = null; loaded = { mya: '', kokoro: '', stt: '' };
-      post('reset-done', { id: msg.id });
-      break;
-  }
+async function runAnalyze({ samples, rate }) {
+  return { pitch: medianPitch(samples, rate) };
 }
 
-let chain = Promise.resolve();
-self.onmessage = (e) => {
-  const msg = e.data;
-  chain = chain.then(() => handle(msg)).catch(err => post('error', { id: msg.id, message: String(err && err.message || err) }));
-};
+/* ───────────── STT job ───────────── */
+
+function parseVocab(json) {
+  const v = json.vocab ?? json.tokens ?? json;
+  if (Array.isArray(v)) return v;
+  const table = [];
+  for (const [k, val] of Object.entries(v)) {
+    if (typeof val === 'number') table[val] = k;
+    else table[Number(k)] = val;
+  }
+  return table;
+}
+
+function ctcDecode(ids, vocab) {
+  const out = [];
+  let prev = -1;
+  for (const id of ids) {
+    if (id !== prev && id !== 0) {
+      const tok = vocab[id];
+      if (tok !== undefined && !/^<.*>$|^\[.*\]$/.test(tok)) out.push(tok);
+    }
+    prev = id;
+  }
+  return out.join('').replace(/[|▁]/g, ' ').trim();
+}
+
+/** Accepts per-frame ids, or [1, T, V] scores (argmax taken here). */
+function toIds(tensor) {
+  const { data, dims, type } = tensor;
+  if (!type.startsWith('float')) return Array.from(data, Number);
+  const V = dims[dims.length - 1];
+  const ids = [];
+  for (let t = 0; t * V < data.length; t++) {
+    let best = 0;
+    for (let k = 1; k < V; k++) if (data[t * V + k] > data[t * V + best]) best = k;
+    ids.push(best);
+  }
+  return ids;
+}
+
+/** Split long audio near the quietest point between 12 s and 20 s. */
+function chunkAudio(x, rate = 16000) {
+  const chunks = [];
+  let start = 0;
+  while (x.length - start > rate * 20) {
+    let best = start + rate * 12, bestE = Infinity;
+    for (let p = start + rate * 12; p < start + rate * 20; p += rate / 10) {
+      let e = 0;
+      for (let i = 0; i < rate / 10; i++) e += x[p + i] ** 2;
+      if (e < bestE) { bestE = e; best = p + rate / 20; }
+    }
+    chunks.push(x.subarray(start, best));
+    start = best;
+  }
+  chunks.push(x.subarray(start));
+  return chunks;
+}
+
+async function runSTT({ id, samples, backend }) {
+  cancelled = false;
+  if (!asr) {
+    const vocabBytes = await cachedBytes(ASR_BASE + 'vocab.json', 'ASR / vocab.json');
+    const model = await cachedBytes(ASR_BASE + 'freococo.onnx', 'ASR / freococo.onnx');
+    asr = {
+      vocab: parseVocab(JSON.parse(new TextDecoder().decode(vocabBytes))),
+      session: await createSession(model, backend),
+    };
+  }
+  const chunks = chunkAudio(samples);
+  const texts = [];
+  for (let i = 0; i < chunks.length; i++) {
+    await new Promise((r) => setTimeout(r));
+    if (cancelled) throw new Error('cancelled');
+    const c = chunks[i];
+    if (c.length >= 8000) { // the model returns nothing under 0.5 s
+      const input = new ort.Tensor('float32', Float32Array.from(c), [1, c.length]);
+      const out = await asr.session.run({ [asr.session.inputNames[0]]: input });
+      texts.push(ctcDecode(toIds(out[asr.session.outputNames[0]]), asr.vocab));
+    }
+    post({ type: 'progress', id, done: i + 1, total: chunks.length });
+  }
+  return { text: texts.filter(Boolean).join(' ') };
+}
