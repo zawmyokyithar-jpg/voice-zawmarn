@@ -41,7 +41,7 @@ self.onmessage = ({ data }) => {
   // Jobs run one at a time: ONNX sessions are not re-entrant.
   queue = queue.then(async () => {
     try {
-      const handler = { tts: runTTS, stt: runSTT, analyze: runAnalyze, release: releaseAll }[data.type];
+      const handler = { tts: runTTS, stt: runSTT, analyze: runAnalyze, prefetch: runPrefetch, release: releaseAll }[data.type];
       const result = await handler(data);
       post({ type: 'done', id: data.id, ...(result || {}) }, result?.wav ? [result.wav] : []);
     } catch (err) {
@@ -414,6 +414,18 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
 
 async function runAnalyze({ samples, rate }) {
   return { pitch: medianPitch(samples, rate) };
+}
+
+/** Download a voice's model files into the cache without loading them into memory. */
+async function runPrefetch({ model, backend }) {
+  cancelled = false;
+  if (model === 'kokoro') { await loadKokoro(backend); return {}; }
+  const cache = await caches.open(MODEL_CACHE);
+  for (const f of ['voice.json', 'encoder.onnx', 'decoder.onnx']) {
+    const url = `${NARA_BASE}${model}/${f}`;
+    if (!(await cache.match(url))) await cachedBytes(url, `${model} / ${f}`);
+  }
+  return {};
 }
 
 /* ───────────── STT job ───────────── */
