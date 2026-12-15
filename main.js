@@ -56,13 +56,14 @@ const jobs = new Map();
 let jobId = 0;
 
 function startWorker() {
-  worker = new Worker('worker.js', { type: 'module' });
+  worker = new Worker('worker.js', { type: 'module', name: $('#threads').checked ? 'multi-thread' : 'single-thread' });
   worker.onmessage = ({ data }) => {
     if (data.type === 'download') return showDownload(data);
     if (data.type === 'warn') return toast(data.message);
     const job = jobs.get(data.id);
     if (!job) return;
     if (data.type === 'progress') return job.onProgress?.(data);
+    if (data.type === 'chunk') return playChunk(data.pcm);
     jobs.delete(data.id);
     data.type === 'done' ? job.resolve(data) : job.reject(new Error(data.message));
   };
@@ -70,6 +71,35 @@ function startWorker() {
     jobs.forEach((j) => j.reject(new Error(e.message || 'Worker failed to start')));
     jobs.clear();
   };
+}
+
+/* Play sentences as soon as they are rendered. */
+let live = null;
+function openLive() {
+  stopLive();
+  live = { ctx: new AudioContext(), next: 0 };
+  live.ctx.resume();
+}
+function playChunk(pcm) {
+  if (!live || !pcm.length) return;
+  const { ctx } = live;
+  const buf = ctx.createBuffer(1, pcm.length, 24000);
+  buf.copyToChannel(pcm, 0);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(ctx.destination);
+  const at = Math.max(live.next, ctx.currentTime + 0.05);
+  src.start(at);
+  live.next = at + buf.duration;
+  $('#stop-live').classList.remove('hidden');
+  src.onended = () => {
+    if (live?.ctx === ctx && ctx.currentTime >= live.next - 0.1) $('#stop-live').classList.add('hidden');
+  };
+}
+function stopLive() {
+  live?.ctx.close();
+  live = null;
+  $('#stop-live').classList.add('hidden');
 }
 
 function call(type, payload = {}, onProgress) {
@@ -183,9 +213,15 @@ function buildSegments() {
 let wavBlob = null, peaks = null;
 const audio = new Audio();
 
-async function synthesize(segments, speed) {
-  const res = await call('tts', { segments, speed, dictionary: store.get('dict', []) },
-    ({ done, total }) => setBar('tts', (100 * done) / total, `အသံထုတ်နေသည်… ${done}/${total}`));
+async function synthesize(segments, speed, stream = false) {
+  let started = 0, first = 0;
+  const res = await call('tts', { segments, speed, stream, dictionary: store.get('dict', []) },
+    ({ done, total }) => {
+      // Time the pace from the first progress message so model loading is not counted.
+      if (!started) { started = performance.now(); first = done; }
+      const left = done > first ? Math.ceil(((performance.now() - started) / 1000 / (done - first)) * (total - done)) : 0;
+      setBar('tts', (100 * done) / total, `အသံထုတ်နေသည်… ${done}/${total}${left ? ` · ခန့်မှန်း ${clock(left)} ကျန်` : ''}`);
+    });
   return { ...res, blob: new Blob([res.wav], { type: 'audio/wav' }) };
 }
 
@@ -207,7 +243,9 @@ async function guarded(fn) {
 }
 
 const generate = () => guarded(async () => {
-  const res = await synthesize(buildSegments(), Number($('#speed').value));
+  audio.pause();
+  if ($('#autoplay').checked) openLive();
+  const res = await synthesize(buildSegments(), Number($('#speed').value), $('#autoplay').checked);
   wavBlob = res.blob;
   peaks = res.peaks;
   URL.revokeObjectURL(audio.src);
@@ -246,7 +284,7 @@ audio.ontimeupdate = () => {
   $('#time').textContent = `${clock(audio.currentTime)} / ${clock(Number(audio.dataset.seconds) || 0)}`;
   drawWave();
 };
-audio.onplay = () => { $('#play').textContent = '⏸'; };
+audio.onplay = () => { stopLive(); $('#play').textContent = '⏸'; };
 audio.onpause = audio.onended = () => { $('#play').textContent = '▶'; };
 
 async function share() {
@@ -416,6 +454,11 @@ function stopRecording() {
 
 /* ───────────── Storage ───────────── */
 
+function updateCores() {
+  const n = window.crossOriginIsolated && $('#threads').checked ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  $('#cores').textContent = `(ယခု ${n} thread)`;
+}
+
 async function updateStorage() {
   const est = await navigator.storage?.estimate?.();
   if (est) $('#storage-used').textContent = `အသုံးပြုထား: ${(est.usage / 1048576).toFixed(0)} MB`;
@@ -449,6 +492,7 @@ function insertAtCursor(s) {
 }
 
 async function init() {
+  $('#threads').checked = store.get('threads', true);
   startWorker();
   if (!navigator.gpu) $('#backend option[value="webgpu"]').disabled = true;
 
@@ -488,7 +532,16 @@ async function init() {
   $('#ref-file').onchange = async (e) => { await addReference(e.target.files[0]); e.target.value = ''; };
 
   $('#generate').onclick = generate;
-  $('#cancel').onclick = () => worker.postMessage({ type: 'cancel' });
+  $('#cancel').onclick = () => { stopLive(); worker.postMessage({ type: 'cancel' }); };
+  $('#stop-live').onclick = stopLive;
+  $('#threads').onchange = () => {
+    store.set('threads', $('#threads').checked);
+    updateCores();
+    worker.terminate();
+    jobs.forEach((j) => j.reject(new Error('cancelled')));
+    jobs.clear();
+    startWorker();
+  };
   $('#play').onclick = () => (audio.paused ? audio.play() : audio.pause());
   $('#wave').onclick = (e) => {
     audio.currentTime = (e.offsetX / e.target.clientWidth) * Number(audio.dataset.seconds);
@@ -533,7 +586,19 @@ async function init() {
   navigator.storage?.persist?.();
   updateStorage();
   setInterval(updateStorage, 15000);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // sw.js adds the headers that allow multi-threading; they apply after one reload.
+    const reloadOnce = () => {
+      try {
+        if (window.crossOriginIsolated || sessionStorage.getItem('zmv:coi')) return;
+        sessionStorage.setItem('zmv:coi', '1');
+        location.reload();
+      } catch { /* storage blocked: stay single-threaded */ }
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
+    navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.controller && reloadOnce()).catch(() => {});
+  }
+  updateCores();
 }
 
 init();
