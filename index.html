@@ -93,11 +93,16 @@
       </section>
 
       <div>
+        <div class="mb-2 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+          <label class="flex items-center gap-2"><input id="autoplay" type="checkbox" checked class="h-4 w-4 accent-emerald-400"> ▶ ထုတ်ရင်းနားထောင်မည်</label>
+          <label class="flex items-center gap-2"><input id="threads" type="checkbox" class="h-4 w-4 accent-emerald-400"> ⚡ Multi-thread <span id="cores" class="text-slate-500"></span></label>
+        </div>
         <button id="generate" class="w-full rounded-2xl bg-emerald-500 py-4 text-xl font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50">အသံထုတ်မည်</button>
         <div id="tts-progress" class="mt-2 hidden" aria-live="polite">
           <div class="h-2 overflow-hidden rounded-full bg-slate-800"><div id="tts-bar" class="h-full w-0 bg-emerald-400 transition-all"></div></div>
           <p id="tts-status" class="mt-1 break-all text-xs text-slate-400"></p>
         </div>
+        <button id="stop-live" class="btn mt-2 hidden text-sm">⏹ နားထောင်ခြင်း ရပ်မည်</button>
         <button id="cancel" class="btn mt-2 hidden text-sm">✕ ပယ်ဖျက်မည်</button>
       </div>
 
