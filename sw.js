@@ -1,35 +1,36 @@
-// Zaw Marn Voice - sw.js : app shell + CDN libraries offline.
-// (Model files are cached by worker.js / transformers.js in Cache API and are NOT touched here.)
+/* Caches the app shell and CDN libraries so the page opens offline. Models are cached by worker.js. */
 const SHELL = 'zmv-shell-v1';
-const FILES = ['./', './index.html', './main.js', './worker.js'];
-const CDN = ['cdn.tailwindcss.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+const FILES = ['./', 'index.html', 'main.js', 'worker.js'];
+const CDN = ['cdn.tailwindcss.com', 'cdn.jsdelivr.net'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const cache = await caches.open(SHELL);
+    await cache.addAll(FILES);
+    // The first page load happens before this worker controls it, so fetch Tailwind here.
+    const tw = 'https://cdn.tailwindcss.com/';
+    await fetch(tw, { mode: 'no-cors' }).then((r) => cache.put(tw, r)).catch(() => {});
+    self.skipWaiting();
+  })());
 });
+
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
 self.addEventListener('fetch', (e) => {
-  const req = e.request;
-  if (req.method !== 'GET') return;
-  const u = new URL(req.url);
-  const same = u.origin === self.location.origin;
-  if (!same && !CDN.includes(u.hostname)) return;     // Hugging Face etc. => not handled here
+  const url = new URL(e.request.url);
+  const local = url.origin === location.origin;
+  if (e.request.method !== 'GET' || (!local && !CDN.includes(url.hostname))) return;
   e.respondWith((async () => {
     const cache = await caches.open(SHELL);
-    if (same) {                                       // network-first so updates arrive; cache when offline
-      try {
-        const net = await fetch(req);
-        if (net.ok) cache.put(req, net.clone());
-        return net;
-      } catch (_) {
-        return (await cache.match(req, { ignoreSearch: true })) || (await cache.match('./index.html')) || Response.error();
-      }
+    const hit = await cache.match(e.request);
+    if (hit && !local) return hit; // CDN files: cache first
+    try {
+      const res = await fetch(e.request); // own files: network first, so updates arrive
+      if (res.ok || res.type === 'opaque') cache.put(e.request, res.clone());
+      return res;
+    } catch (err) {
+      if (hit) return hit;
+      throw err;
     }
-    const hit = await cache.match(req);               // CDN: cache-first
-    if (hit) return hit;
-    const net = await fetch(req);
-    if (net.ok || net.type === 'opaque') cache.put(req, net.clone());
-    return net;
   })());
 });
