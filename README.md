@@ -8,6 +8,11 @@ Put all files in one folder, then:
 Open http://localhost:8000. Opening index.html by double-click will not work (workers need a server).
 On a phone, the page must be served over HTTPS (for example GitHub Pages or Netlify), or the microphone and caching are blocked.
 
+## Speed
+- Sound starts after the first sentence; the WAV is ready when all sentences finish.
+- `sw.js` enables multi-threading after one automatic reload (localhost or HTTPS). If generation fails or hangs, untick **Multi-thread**.
+- Rendered sentences are reused until the page is closed.
+
 ## Test status
 Tested in headless Chromium with **stand-in models**. The real Nara, Kokoro and ASR models and CDN libraries have not been run.
 
