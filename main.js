@@ -1,412 +1,539 @@
-// Zaw Marn Voice - main.js  (UI thread only; all heavy work is in worker.js)
+/* Zaw Marn Voice — UI state, microphone, storage and worker messaging. */
+
 const $ = (s) => document.querySelector(s);
-const $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('zmv:' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('zmv:' + k, JSON.stringify(v)); } catch { /* private mode */ } },
+};
 
-// ------------------------------------------------------------------ worker bridge
-const worker = new Worker('worker.js', { type: 'module' });
-let reqId = 0;
-const pending = new Map();
-const listeners = { progress: [], status: [], 'gen-progress': [] };
+/* ───────────── Voices ─────────────
+ * Nara Mini v1 ships four adult voices. Child/cartoon voices are pitch effects on top of them.
+ */
+const nara = (id, name, base, semitones, icon, note, group) =>
+  ({ id, name, icon, note, group, engine: 'nara', key: base, base, semitones });
+const kk = (id, name, icon, note) =>
+  ({ id, name, icon, note, group: 'en', engine: 'kokoro', kokoroVoice: id, semitones: 0 });
 
-function call(type, data = {}, transfer = []) {
+const BUILTIN = [
+  nara('chocho', 'ချိုချိုကလေးမလေး', 'shoon', 4, '👧', 'Shoon + pitch effect', 'kids'),
+  nara('myamya', 'မြမြကလေး', 'thazin', 3, '🧒', 'Thazin + pitch effect', 'kids'),
+  nara('duck', 'ဘဲကလေး', 'shoon', 8, '🦆', 'Cartoon effect', 'kids'),
+  nara('khinnwe', 'ခင်နွယ်', 'thazin', 0, '👩', 'Thazin · အမျိုးသမီး', 'adult'),
+  nara('nwayoo', 'နွေဦး', 'shoon', 0, '👩‍💼', 'Shoon · အမျိုးသမီး', 'adult'),
+  nara('thura', 'သူရ', 'htet-myat', 0, '👨', 'Htet Myat · အမျိုးသား', 'adult'),
+  nara('koman', 'ကိုမာန်', 'ko-banyar', 0, '🧔', 'Ko Banyar · အမျိုးသား', 'adult'),
+  kk('af_heart', 'Heart', '🌸', 'Kokoro · English female'),
+  kk('am_michael', 'Michael', '🎙️', 'Kokoro · English male'),
+];
+const PREVIEW = { nara: 'မင်္ဂလာပါ။ ကျွန်တော့် အသံကို နားထောင်ကြည့်ပါ။', kokoro: 'Hello, this is a preview of my voice.' };
+
+let custom = [];
+const voices = () => [...BUILTIN, ...custom];
+let selected = store.get('voice', 'khinnwe');
+const voiceById = (id) => voices().find((v) => v.id === id) || BUILTIN[3];
+
+/* ───────────── Custom profiles (IndexedDB) ───────────── */
+
+function idb(mode, fn) {
   return new Promise((resolve, reject) => {
-    const id = ++reqId;
-    pending.set(id, { resolve, reject });
-    worker.postMessage({ type, id, ...data }, transfer);
+    const open = indexedDB.open('zmv-profiles', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('p', { keyPath: 'id' });
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('p', mode);
+      const req = fn(tx.objectStore('p'));
+      tx.oncomplete = () => { open.result.close(); resolve(req.result); };
+      tx.onerror = () => { open.result.close(); reject(tx.error); };
+    };
   });
 }
-worker.onmessage = (e) => {
-  const m = e.data;
-  if (listeners[m.type]) { listeners[m.type].forEach(fn => fn(m)); return; }
-  const p = pending.get(m.id);
-  if (!p) return;
-  pending.delete(m.id);
-  m.type === 'error' ? p.reject(new Error(m.message)) : p.resolve(m);
-};
-worker.onerror = (e) => {
-  console.error('Worker error:', e);
-  const msg = 'Worker စတင်မရပါ: ' + (e.message || 'မသိသော error') + ' — http(s)/localhost မှ ဖွင့်ထားရမည်၊ file:// မရပါ။';
-  showErr(msg);
-  for (const [, p] of pending) p.reject(new Error(msg));
-  pending.clear(); busy = false; $('#btnGen').disabled = false; $('#btnGen').textContent = 'အသံထုတ်မည်';
-};
-function showErr(t) { const s = $('#modelStatus'); s.textContent = '⚠ ' + t; s.className = 'text-sm text-red-300 bg-red-500/10 border border-red-400/30 rounded-lg p-2 mt-2 break-words'; }
-function clearErr() { $('#modelStatus').className = 'text-sm text-slate-300 mt-2 break-words'; }
 
-const DEFAULT_MYA = 'https://huggingface.co/willwade/mms-tts-multilingual-models-onnx/resolve/main/mya';
-const SAMPLE_TEXT = 'မြန်မာစကားပြောကို ဇော်မာန်က ဖန်တီးပေးထားပါတယ်';
+/* ───────────── Worker ───────────── */
 
-// ------------------------------------------------------------------ settings (localStorage)
-const store = {
-  get(k, d) { try { const v = localStorage.getItem('zmv:' + k); return v === null ? d : v; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('zmv:' + k, v); } catch {} },
-};
-function getConfig() {
-  return {
-    myaBase: $('#mMya').value.trim() || DEFAULT_MYA,
-    kokoroModel: $('#mKokoro').value.trim() || 'onnx-community/Kokoro-82M-v1.0-ONNX',
-    sttModel: $('#mStt').value.trim() || 'onnx-community/whisper-base',
-    sttLang: 'burmese',
+let worker;
+const jobs = new Map();
+let jobId = 0;
+
+function startWorker() {
+  worker = new Worker('worker.js', { type: 'module' });
+  worker.onmessage = ({ data }) => {
+    if (data.type === 'download') return showDownload(data);
+    if (data.type === 'warn') return toast(data.message);
+    const job = jobs.get(data.id);
+    if (!job) return;
+    if (data.type === 'progress') return job.onProgress?.(data);
+    jobs.delete(data.id);
+    data.type === 'done' ? job.resolve(data) : job.reject(new Error(data.message));
+  };
+  worker.onerror = (e) => {
+    jobs.forEach((j) => j.reject(new Error(e.message || 'Worker failed to start')));
+    jobs.clear();
   };
 }
 
-// ------------------------------------------------------------------ tabs
-$$('.tab').forEach(btn => btn.addEventListener('click', () => {
-  const t = btn.dataset.tab;
-  $$('.tab').forEach(b => b.classList.toggle('active', b === btn));
-  $('#panelTts').classList.toggle('hidden-x', t !== 'tts');
-  $('#panelStt').classList.toggle('hidden-x', t !== 'stt');
-}));
+function call(type, payload = {}, onProgress) {
+  return new Promise((resolve, reject) => {
+    const id = ++jobId;
+    jobs.set(id, { resolve, reject, onProgress });
+    worker.postMessage({ type, id, backend: $('#backend').value, ...payload });
+  });
+}
 
-// ------------------------------------------------------------------ voices
-// pitch  = factor applied to the Burmese (MMS) output; kokoro/enPitch = English voice + pitch factor
-const VOICES = [
-  { id: 'kid1', cat: '🧒 ကလေး / Cartoon', label: 'ကလေး (ကောင်လေး)', pitch: 1.3, kokoro: 'af_nicole', enPitch: 1.2 },
-  { id: 'cartoon', cat: '🧒 ကလေး / Cartoon', label: 'Cartoon (တိုးတိုးသေးသေး)', pitch: 1.5, kokoro: 'af_sky', enPitch: 1.35 },
-  { id: 'f1', cat: '👩 အရွယ်ရောက် အမျိုးသမီး', label: 'အမျိုးသမီး ၁', pitch: 1.0, kokoro: 'af_heart', enPitch: 1 },
-  { id: 'f2', cat: '👩 အရွယ်ရောက် အမျိုးသမီး', label: 'အမျိုးသမီး ၂', pitch: 1.1, kokoro: 'af_bella', enPitch: 1 },
-  { id: 'm1', cat: '👨 အရွယ်ရောက် အမျိုးသား', label: 'အမျိုးသား ၁', pitch: 0.85, kokoro: 'am_michael', enPitch: 1 },
-  { id: 'm2', cat: '👨 အရွယ်ရောက် အမျိုးသား', label: 'အမျိုးသား ၂ (ဘေ့စ်)', pitch: 0.75, kokoro: 'am_adam', enPitch: 1 },
-];
-const voiceById = (id) => VOICES.find(v => v.id === id) || VOICES[2];
-let selectedVoice = store.get('voice', 'f1');
+/* ───────────── UI helpers ───────────── */
 
-function renderVoices() {
-  const box = $('#voices');
-  box.innerHTML = '';
-  const cats = [...new Set(VOICES.map(v => v.cat))];
-  for (const cat of cats) {
-    const wrap = document.createElement('div');
-    wrap.innerHTML = `<div class="text-sm font-semibold text-violet-300 mb-1">${cat}</div><div class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>`;
-    const grid = wrap.querySelector('.grid');
-    for (const v of VOICES.filter(x => x.cat === cat)) {
-      const el = document.createElement('div');
-      el.className = 'voice' + (v.id === selectedVoice ? ' sel' : '');
-      el.innerHTML = `<span class="text-sm">${v.label}</span><button class="btn !py-1 !px-2" title="Preview">▶</button>`;
-      el.addEventListener('click', () => { selectedVoice = v.id; store.set('voice', v.id); renderVoices(); });
-      el.querySelector('button').addEventListener('click', (ev) => { ev.stopPropagation(); preview(v, ev.currentTarget); });
-      grid.appendChild(el);
-    }
-    box.appendChild(wrap);
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), 4500);
+}
+
+function setBar(prefix, pct, label) {
+  $(`#${prefix}-progress`).classList.remove('hidden');
+  $(`#${prefix}-bar`).style.width = pct + '%';
+  $(`#${prefix}-status`).textContent = label;
+}
+const hideBar = (prefix) => $(`#${prefix}-progress`).classList.add('hidden');
+
+let activeTab = 'tts';
+function showDownload({ label, loaded, total }) {
+  const mb = (n) => (n / 1048576).toFixed(1);
+  setBar(activeTab, total ? (100 * loaded) / total : 30, `⬇ ${label} — ${mb(loaded)}${total ? ' / ' + mb(total) : ''} MB`);
+}
+
+function setTab(tab) {
+  activeTab = tab;
+  for (const t of ['tts', 'stt']) {
+    $(`#panel-${t}`).classList.toggle('hidden', t !== tab);
+    const b = $(`#tab-${t}`);
+    b.setAttribute('aria-selected', t === tab);
+    b.classList.toggle('bg-emerald-500', t === tab);
+    b.classList.toggle('text-slate-950', t === tab);
   }
 }
 
-// ------------------------------------------------------------------ progress / status UI
-let activeBar = $('#progBar'), activeStatus = $('#modelStatus');
-listeners.progress.push((m) => {
-  if (m.progress) activeBar.style.width = Math.min(100, m.progress).toFixed(0) + '%';
-  activeStatus.textContent = `ဒေါင်းလုပ် ${m.stage}: ${m.file.split('/').pop()} ` + (m.progress ? m.progress.toFixed(0) + '%' : '') + (m.mb ? ` (${m.mb.toFixed(0)} MB)` : '');
-});
-listeners.status.push((m) => { activeStatus.textContent = m.text; });
-listeners['gen-progress'].push((m) => {
-  activeBar.style.width = Math.round(m.done / m.total * 100) + '%';
-  activeStatus.textContent = `အသံထုတ်နေသည်… ${m.done}/${m.total}`;
-});
-function useUi(bar, status) { activeBar = $(bar); activeStatus = $(status); activeBar.style.width = '0%'; }
-
-// ------------------------------------------------------------------ TTS: text box
-const textEl = $('#text');
-const updateCount = () => { $('#charCount').textContent = [...textEl.value].length.toLocaleString(); };
-textEl.value = store.get('text', '');
-textEl.addEventListener('input', () => { updateCount(); store.set('text', textEl.value); if ($('#storyToggle').checked) scheduleCharMap(); });
-updateCount();
-
-$('#btnClear').addEventListener('click', () => { textEl.value = ''; store.set('text', ''); updateCount(); renderCharMap(); textEl.focus(); });
-$('#btnTxt').addEventListener('click', () => $('#txtFile').click());
-$('#txtFile').addEventListener('change', async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  textEl.value = await f.text(); store.set('text', textEl.value); updateCount(); renderCharMap(); e.target.value = '';
-});
-
-const speed = $('#speed');
-speed.value = store.get('speed', '1');
-const showSpeed = () => { $('#speedVal').textContent = Number(speed.value).toFixed(1) + 'x'; store.set('speed', speed.value); };
-speed.addEventListener('input', showSpeed); showSpeed();
-
-$$('[data-pause]').forEach(b => b.addEventListener('click', () => {
-  const tag = `[ရပ် ${b.dataset.pause}s]`;
-  const s = textEl.selectionStart ?? textEl.value.length, e = textEl.selectionEnd ?? s;
-  textEl.value = textEl.value.slice(0, s) + tag + textEl.value.slice(e);
-  textEl.focus(); textEl.selectionStart = textEl.selectionEnd = s + tag.length;
-  textEl.dispatchEvent(new Event('input'));
-}));
-
-// dictionary + model settings
-$('#dict').value = store.get('dict', '');
-$('#dict').addEventListener('input', () => store.set('dict', $('#dict').value));
-$('#mMya').value = store.get('mMyaBase', DEFAULT_MYA);
-$('#mKokoro').value = store.get('mKokoro', 'onnx-community/Kokoro-82M-v1.0-ONNX');
-$('#mStt').value = store.get('mStt', 'onnx-community/whisper-base');
-$('#btnSaveCfg').addEventListener('click', () => {
-  store.set('mMyaBase', $('#mMya').value.trim()); store.set('mKokoro', $('#mKokoro').value.trim()); store.set('mStt', $('#mStt').value.trim());
-  $('#modelStatus').textContent = 'Model settings သိမ်းပြီးပါပြီ။';
-});
-
-// ------------------------------------------------------------------ Story mode
-const LINE_RE = /^\s*([^:：\n\[\]]{1,24})\s*[:：]\s*(.+)$/;
-const storyMap = JSON.parse(store.get('storyMap', '{}'));
-let charTimer;
-const scheduleCharMap = () => { clearTimeout(charTimer); charTimer = setTimeout(renderCharMap, 300); };
-
-$('#storyToggle').addEventListener('change', (e) => {
-  $('#storyBox').classList.toggle('hidden-x', !e.target.checked);
-  renderCharMap();
-});
-function renderCharMap() {
-  const box = $('#charMap'); box.innerHTML = '';
-  if (!$('#storyToggle').checked) return;
-  const names = [];
-  for (const line of textEl.value.split('\n')) { const m = line.match(LINE_RE); if (m && !names.includes(m[1].trim())) names.push(m[1].trim()); }
-  if (!names.length) { box.innerHTML = '<p class="text-xs text-slate-400">ဇာတ်ကောင်အမည် မတွေ့သေးပါ (ဥပမာ - မောင်မောင်: မင်္ဂလာပါ)</p>'; return; }
-  names.forEach((name, i) => {
-    if (!storyMap[name]) storyMap[name] = VOICES[(i + 2) % VOICES.length].id;
-    const row = document.createElement('div');
-    row.className = 'flex items-center gap-2';
-    const label = document.createElement('span'); label.className = 'text-sm flex-1 truncate'; label.textContent = name;
-    const sel = document.createElement('select'); sel.className = 'field !w-auto !py-1';
-    sel.innerHTML = VOICES.map(v => `<option value="${v.id}">${v.label}</option>`).join('');
-    sel.value = storyMap[name];
-    sel.addEventListener('change', () => { storyMap[name] = sel.value; store.set('storyMap', JSON.stringify(storyMap)); });
-    row.append(label, sel); box.appendChild(row);
-  });
-  store.set('storyMap', JSON.stringify(storyMap));
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
-renderCharMap();
+
+/* ───────────── Voice cards & story mapping ───────────── */
+
+function renderVoices() {
+  const card = (v) => `
+    <div class="rounded-xl border p-3 ${v.id === selected ? 'border-emerald-400 bg-emerald-500/10' : 'border-slate-700 bg-slate-800/60'}">
+      <button data-select="${esc(v.id)}" aria-pressed="${v.id === selected}" class="w-full text-left">
+        <div class="text-2xl">${v.icon}</div>
+        <div class="font-semibold leading-loose">${esc(v.name)}</div>
+        <div class="text-xs text-slate-400">${esc(v.note)}</div>
+      </button>
+      <div class="mt-2 flex gap-2">
+        <button data-preview="${esc(v.id)}" class="rounded-lg bg-slate-700 px-2 py-1 text-xs hover:bg-slate-600">▶ Preview Audio</button>
+        ${v.group === 'custom' ? `<button data-delete="${esc(v.id)}" class="rounded-lg px-2 py-1 text-xs text-rose-300" aria-label="ဖျက်မည်">🗑</button>` : ''}
+      </div>
+    </div>`;
+  for (const g of ['kids', 'adult', 'custom', 'en']) $(`#voices-${g}`).innerHTML = voices().filter((v) => v.group === g).map(card).join('');
+  renderStoryMap();
+}
+
+const LINE = /^\s*([^:：\[\]\n]{1,30}?)\s*[:：]\s*(.*)$/;
+const speakers = () => [...new Set($('#text').value.split('\n').map((l) => l.match(LINE)?.[1]).filter(Boolean))];
+
+function renderStoryMap() {
+  const box = $('#story-map');
+  if (!$('#story').checked) return box.classList.add('hidden');
+  box.classList.remove('hidden');
+  const map = store.get('map', {});
+  const rotation = ['khinnwe', 'thura', 'chocho', 'koman', 'nwayoo', 'myamya'];
+  const names = speakers();
+  box.innerHTML = names.length
+    ? names.map((n, i) => `
+      <label class="flex items-center justify-between gap-3">
+        <span class="leading-loose">${esc(n)}</span>
+        <select data-speaker="${esc(n)}" class="rounded-lg bg-slate-800 p-2 text-sm">
+          ${voices().map((v) => `<option value="${esc(v.id)}" ${v.id === (map[n] || rotation[i % rotation.length]) ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}
+        </select>
+      </label>`).join('')
+    : '<p class="text-sm text-slate-400">ဥပမာ — "ပြောသူ ၁: မင်္ဂလာပါ" ပုံစံဖြင့် ရေးပါ</p>';
+}
 
 function buildSegments() {
-  const raw = textEl.value;
-  if (!$('#storyToggle').checked) return [{ text: raw, voice: voiceById(selectedVoice) }];
+  const text = $('#text').value;
+  if (!$('#story').checked) return [{ text, voice: voiceById(selected) }];
+  const chosen = {};
+  document.querySelectorAll('[data-speaker]').forEach((s) => { chosen[s.dataset.speaker] = s.value; });
   const segs = [];
-  for (const line of raw.split('\n')) {
-    if (!line.trim()) continue;
-    const m = line.match(LINE_RE);
-    segs.push(m ? { text: m[2], voice: voiceById(storyMap[m[1].trim()]) } : { text: line, voice: voiceById(selectedVoice) });
+  let voice = voiceById(selected);
+  for (const line of text.split('\n')) {
+    const m = line.match(LINE);
+    if (m) voice = voiceById(chosen[m[1]]);
+    segs.push({ text: m ? m[2] : line, voice });
   }
   return segs;
 }
 
-// ------------------------------------------------------------------ TTS: generate / preview / output
-let lastBlob = null;
-function showOutput(blob) {
-  lastBlob = blob;
-  const p = $('#player');
-  if (p.dataset.url) URL.revokeObjectURL(p.dataset.url);
-  p.dataset.url = URL.createObjectURL(blob); p.src = p.dataset.url;
-  $('#outCard').classList.remove('hidden-x');
-  p.play().catch(() => {});
+/* ───────────── Generate & player ───────────── */
+
+let wavBlob = null, peaks = null;
+const audio = new Audio();
+
+async function synthesize(segments, speed) {
+  const res = await call('tts', { segments, speed, dictionary: store.get('dict', []) },
+    ({ done, total }) => setBar('tts', (100 * done) / total, `အသံထုတ်နေသည်… ${done}/${total}`));
+  return { ...res, blob: new Blob([res.wav], { type: 'audio/wav' }) };
 }
 
 let busy = false;
-$('#btnGen').addEventListener('click', async () => {
-  if (busy) return;
-  clearErr();
-  if (!textEl.value.trim()) { showErr('စာအရင်ရိုက်ထည့်ပါ။'); return; }
-  busy = true; $('#btnGen').disabled = true; $('#btnGen').textContent = '⏳ လုပ်နေသည်…';
-  useUi('#progBar', '#modelStatus'); $('#modelStatus').textContent = 'စတင်နေသည်… (ပထမအကြိမ် မော်ဒယ်ဒေါင်းလုပ်ကြောင့် ကြာနိုင်သည်)';
-  try {
-    const r = await call('tts', { segments: buildSegments(), speed: Number(speed.value), dict: $('#dict').value, config: getConfig() });
-    showOutput(new Blob([r.wav], { type: 'audio/wav' }));
-    $('#progBar').style.width = '100%'; $('#modelStatus').textContent = 'ပြီးပါပြီ ✔';
-  } catch (err) { showErr(err.message); $('#progBar').style.width = '0%'; }
-  finally { busy = false; $('#btnGen').disabled = false; $('#btnGen').textContent = 'အသံထုတ်မည်'; refreshCacheInfo(); }
-});
-
-// ---- voice samples: "မြန်မာစကားပြောကို ဇော်မာန်က ဖန်တီးပေးထားပါတယ်" (generated once, then cached for offline replay)
-const sampleKey = (v) => `/zmv-sample/${v.id}?m=${encodeURIComponent(getConfig().myaBase)}`;
-async function getSample(v) {
-  const cache = await caches.open('zmv-samples');
-  const hit = await cache.match(sampleKey(v));
-  if (hit) return hit.blob();
-  const r = await call('tts', { segments: [{ text: SAMPLE_TEXT, voice: v }], speed: 1, dict: $('#dict').value, config: getConfig() });
-  const blob = new Blob([r.wav], { type: 'audio/wav' });
-  await cache.put(sampleKey(v), new Response(blob, { headers: { 'content-type': 'audio/wav' } }));
-  return blob;
-}
-let previewAudio = null;
-async function preview(v, btn) {
-  if (busy) return;
-  clearErr(); busy = true; btn.disabled = true; btn.textContent = '⏳';
-  useUi('#progBar', '#modelStatus'); $('#modelStatus').textContent = 'နမူနာအသံ ပြင်ဆင်နေသည်…';
-  try {
-    const blob = await getSample(v);
-    if (previewAudio) previewAudio.pause();
-    previewAudio = new Audio(URL.createObjectURL(blob)); previewAudio.play();
-    $('#modelStatus').textContent = 'ပြီးပါပြီ ✔';
-  } catch (err) { showErr(err.message); }
-  finally { busy = false; btn.disabled = false; btn.textContent = '▶'; refreshCacheInfo(); }
-}
-
-function download(blob, name) {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-}
-$('#btnWav').addEventListener('click', () => lastBlob && download(lastBlob, `zaw-marn-voice-${Date.now()}.wav`));
-$('#btnShare').addEventListener('click', async () => {
-  if (!lastBlob) return;
-  const file = new File([lastBlob], 'zaw-marn-voice.wav', { type: 'audio/wav' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: 'Zaw Marn Voice' });
-    else download(lastBlob, file.name);
-  } catch (e) { if (e.name !== 'AbortError') download(lastBlob, file.name); }
-});
-
-// ------------------------------------------------------------------ STT
-const transcript = $('#transcript');
-const STT_SR = 16000;
-let sttJobs = 0;
-
-function setStt(text) { $('#sttStatus').textContent = text; }
-
-async function sendStt(pcm16k) {
-  sttJobs++;
-  try {
-    const r = await call('stt', { audio: pcm16k, config: getConfig() }, [pcm16k.buffer]);
-    if (r.text) transcript.value += (transcript.value && !transcript.value.endsWith(' ') ? ' ' : '') + r.text;
-  } catch (err) { setStt('⚠ ' + err.message); }
-  finally { sttJobs--; if (!recording && sttJobs === 0) setStt('ပြီးပါပြီ ✔'); }
-}
-
-// mic recording (ScriptProcessor -> PCM chunks, flushed at pauses so words are not cut)
-let recording = false, stream, ac, proc, srcNode, acc = [], accLen = 0;
-
-function downsample(f32, from, to) {
-  if (from === to) return new Float32Array(f32);
-  const ratio = from / to, n = Math.floor(f32.length / ratio), out = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const s = Math.floor(i * ratio), e = Math.min(f32.length, Math.floor((i + 1) * ratio));
-    let sum = 0; for (let j = s; j < e; j++) sum += f32[j];
-    out[i] = sum / Math.max(1, e - s);
+async function guarded(fn) {
+  if (busy) return toast('လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည်');
+  busy = true;
+  $('#generate').disabled = true;
+  $('#cancel').classList.remove('hidden');
+  setBar('tts', 2, 'Model ပြင်ဆင်နေသည်…');
+  try { await fn(); }
+  catch (e) { if (e.message !== 'cancelled') toast('⚠ ' + e.message); }
+  finally {
+    busy = false;
+    $('#generate').disabled = false;
+    $('#cancel').classList.add('hidden');
+    hideBar('tts');
   }
-  return out;
-}
-function flushAcc(force) {
-  if (!accLen) return;
-  const merged = new Float32Array(accLen); let o = 0;
-  for (const c of acc) { merged.set(c, o); o += c.length; }
-  acc = []; accLen = 0;
-  if (merged.length < ac.sampleRate * 0.5 && !force) return;
-  sendStt(downsample(merged, ac.sampleRate, STT_SR));
 }
 
-$('#btnRec').addEventListener('click', async () => {
-  if (recording) return;
+const generate = () => guarded(async () => {
+  const res = await synthesize(buildSegments(), Number($('#speed').value));
+  wavBlob = res.blob;
+  peaks = res.peaks;
+  URL.revokeObjectURL(audio.src);
+  audio.src = URL.createObjectURL(wavBlob);
+  $('#player').classList.remove('hidden');
+  drawWave();
+  $('#time').textContent = `0:00 / ${clock(res.seconds)}`;
+  audio.dataset.seconds = res.seconds;
+});
+
+const preview = (id) => guarded(async () => {
+  const v = voiceById(id);
+  const res = await synthesize([{ text: PREVIEW[v.engine], voice: v }], 1);
+  const url = URL.createObjectURL(res.blob);
+  const a = new Audio(url);
+  a.onended = () => URL.revokeObjectURL(url);
+  await a.play().catch(() => toast('Preview ကို ထပ်နှိပ်ပါ'));
+});
+
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+function drawWave() {
+  if (!peaks) return;
+  const c = $('#wave'), ctx = c.getContext('2d');
+  c.width = c.clientWidth * devicePixelRatio;
+  c.height = c.clientHeight * devicePixelRatio;
+  const progress = audio.currentTime / (Number(audio.dataset.seconds) || 1);
+  const bars = Math.floor(c.width / (4 * devicePixelRatio));
+  for (let i = 0; i < bars; i++) {
+    const h = Math.max(2, peaks[Math.floor((i / bars) * peaks.length)] * c.height);
+    ctx.fillStyle = i / bars < progress ? '#34d399' : '#475569';
+    ctx.fillRect(i * 4 * devicePixelRatio, (c.height - h) / 2, 2 * devicePixelRatio, h);
+  }
+}
+audio.ontimeupdate = () => {
+  $('#time').textContent = `${clock(audio.currentTime)} / ${clock(Number(audio.dataset.seconds) || 0)}`;
+  drawWave();
+};
+audio.onplay = () => { $('#play').textContent = '⏸'; };
+audio.onpause = audio.onended = () => { $('#play').textContent = '▶'; };
+
+async function share() {
+  if (!wavBlob) return;
+  const file = new File([wavBlob], 'zaw-marn-voice.wav', { type: 'audio/wav' });
+  if (navigator.canShare?.({ files: [file] })) {
+    await navigator.share({ files: [file], title: 'Zaw Marn Voice' }).catch(() => {});
+  } else toast('ဤ browser တွင် Share မရပါ — WAV ဒေါင်းလုပ် ကို သုံးပါ');
+}
+
+/* ───────────── Custom voices ───────────── */
+
+async function addPack(fileList) {
+  const files = {};
+  for (const f of fileList) files[f.name] = f;
+  const name = $('#custom-name').value.trim() || `ကျွန်ုပ်အသံ ${custom.length + 1}`;
+  const base = $('#custom-base').value;
+  const id = 'c' + Date.now();
+  let profile;
+  const json = files['voice.json'] || Object.values(files).find((f) => f.name.endsWith('.json'));
+  if (files['encoder.onnx'] && files['decoder.onnx'] && json) {
+    profile = { files: { 'encoder.onnx': files['encoder.onnx'], 'decoder.onnx': files['decoder.onnx'], 'voice.json': json }, note: 'Full voice pack', key: id };
+  } else if (json) {
+    try { JSON.parse(await json.text()); } catch { return toast('⚠ JSON ဖိုင် မမှန်ပါ'); }
+    profile = { meta: json, base, note: `Style profile · ${base}`, key: id };
+  } else return toast('encoder.onnx + decoder.onnx + voice.json (သို့) voice.json ကို ရွေးပါ');
+  await saveCustom({ id, name, icon: '🧬', group: 'custom', engine: 'nara', semitones: 0, ...profile });
+}
+
+async function addReference(file) {
+  if (!file) return;
+  try {
+    const samples = await decodeTo16k(file);
+    const { pitch } = await call('analyze', { samples, rate: 16000 });
+    if (!pitch) return toast('အသံ pitch ကို ဖမ်းမရပါ — ရှင်းလင်းသော အသံ ၅ စက္ကန့်ခန့် သုံးပါ');
+    const male = pitch < 165;
+    const base = male ? 'ko-banyar' : 'thazin';
+    // Assumed typical pitch of the base voices; adjust with care.
+    const semitones = Math.max(-5, Math.min(5, Math.round(12 * Math.log2(pitch / (male ? 120 : 210)))));
+    const id = 'c' + Date.now();
+    await saveCustom({
+      id, name: $('#custom-name').value.trim() || file.name.replace(/\.\w+$/, ''), icon: '🎚️', group: 'custom',
+      engine: 'nara', key: base, base, semitones, note: `Pitch match ${Math.round(pitch)} Hz (clone မဟုတ်ပါ)`,
+    });
+  } catch (e) { toast('⚠ ' + e.message); }
+}
+
+async function saveCustom(profile) {
+  try { await idb('readwrite', (s) => s.put(profile)); }
+  catch { toast('Profile ကို သိမ်းမရပါ — ဤတစ်ကြိမ်သာ သုံးနိုင်ပါမည်'); }
+  custom.push(profile);
+  selected = profile.id;
+  renderVoices();
+}
+
+/* ───────────── Phonetic dictionary ───────────── */
+
+function renderDict() {
+  $('#dict-list').innerHTML = store.get('dict', []).map((d, i) => `
+    <li class="flex justify-between rounded-lg bg-slate-800 px-3 py-2">
+      <span>${esc(d.from)} → ${esc(d.to)}</span>
+      <button data-rm="${i}" class="text-rose-300" aria-label="ဖျက်မည်">✕</button>
+    </li>`).join('');
+}
+
+/* ───────────── Speech to text ───────────── */
+
+async function decodeTo16k(blob) {
+  const ctx = new AudioContext();
+  try {
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const off = new OfflineAudioContext(1, Math.ceil(buf.duration * 16000), 16000);
+    const src = off.createBufferSource();
+    src.buffer = buf;
+    src.connect(off.destination);
+    src.start();
+    return (await off.startRendering()).getChannelData(0);
+  } catch {
+    throw new Error('အသံဖိုင်ကို ဖွင့်မရပါ');
+  } finally { ctx.close(); }
+}
+
+function appendTranscript(text) {
+  if (!text) return;
+  const out = $('#transcript');
+  out.value += (out.value ? '\n' : '') + text;
+  out.scrollTop = out.scrollHeight;
+}
+
+let sttChain = Promise.resolve();
+let pending = 0;
+function transcribe(samples) {
+  pending++;
+  setBar('stt', 10, 'စာသားပြောင်းနေသည်…');
+  sttChain = sttChain.then(async () => {
+    try {
+      const { text } = await call('stt', { samples },
+        ({ done, total }) => setBar('stt', (100 * done) / total, `စာသားပြောင်းနေသည်… ${done}/${total}`));
+      appendTranscript(text);
+    } catch (e) { if (e.message !== 'cancelled') toast('⚠ ' + e.message); }
+    finally { if (--pending === 0) hideBar('stt'); }
+  });
+}
+
+/* Live capture: cut a segment at each pause so text appears while you speak. */
+let rec = null;
+const WORKLET = `registerProcessor('tap', class extends AudioWorkletProcessor {
+  process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; }
+});`;
+
+async function startRecording() {
+  if (rec) return;
+  $('#rec-start').disabled = true;
+  let stream, ctx;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-  } catch (e) { setStt('⚠ မိုက်ခရိုဖုန်း ခွင့်ပြုချက် မရပါ'); return; }
-  useUi('#sttBar', '#sttStatus');
-  ac = new AudioContext();
-  srcNode = ac.createMediaStreamSource(stream);
-  proc = ac.createScriptProcessor(4096, 1, 1);
-  proc.onaudioprocess = (e) => {
-    if (!recording) return;
-    const d = e.inputBuffer.getChannelData(0);
-    acc.push(new Float32Array(d)); accLen += d.length;
-    let rms = 0; for (let i = 0; i < d.length; i++) rms += d[i] * d[i]; rms = Math.sqrt(rms / d.length);
-    const secs = accLen / ac.sampleRate;
-    if ((secs >= 6 && rms < 0.012) || secs >= 20) flushAcc(false);
-  };
-  srcNode.connect(proc); proc.connect(ac.destination);
-  recording = true;
-  $('#micDot').classList.add('mic-live'); $('#btnRec').disabled = true; $('#btnStop').disabled = false;
-  setStt('🔴 နားထောင်နေသည်… (စကားရပ်တိုင်း စာသားပြောင်းပေးပါမည်)');
-});
-
-$('#btnStop').addEventListener('click', () => {
-  if (!recording) return;
-  recording = false;
-  flushAcc(true);
-  proc.disconnect(); srcNode.disconnect(); stream.getTracks().forEach(t => t.stop()); ac.close();
-  $('#micDot').classList.remove('mic-live'); $('#btnRec').disabled = false; $('#btnStop').disabled = true;
-  setStt(sttJobs ? 'စာသားပြောင်းနေသည်…' : 'ပြီးပါပြီ ✔');
-});
-
-// audio file upload (mp3 / wav / m4a)
-$('#btnAudio').addEventListener('click', () => $('#audioFile').click());
-$('#audioFile').addEventListener('change', async (e) => {
-  const f = e.target.files[0]; if (!f) return;
-  useUi('#sttBar', '#sttStatus');
-  try {
-    setStt('အသံဖိုင် ဖတ်နေသည်…');
-    const ab = await f.arrayBuffer();
-    const tmp = new AudioContext();
-    const buf = await tmp.decodeAudioData(ab); tmp.close();
-    const off = new OfflineAudioContext(1, Math.ceil(buf.duration * STT_SR), STT_SR);
-    const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
-    const rendered = await off.startRendering();
-    setStt('စာသားပြောင်းနေသည်… (ဖိုင်ရှည်လျှင် အချိန်ကြာနိုင်သည်)');
-    await sendStt(new Float32Array(rendered.getChannelData(0)));
-  } catch (err) { setStt('⚠ ဖိုင်ဖတ်မရပါ: ' + err.message); }
-  e.target.value = '';
-});
-
-$('#btnCopy').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(transcript.value); setStt('ကူးပြီးပါပြီ ✔'); }
-  catch { transcript.select(); document.execCommand('copy'); setStt('ကူးပြီးပါပြီ ✔'); }
-});
-$('#btnTxtDl').addEventListener('click', () => {
-  if (transcript.value) download(new Blob([transcript.value], { type: 'text/plain;charset=utf-8' }), `transcript-${Date.now()}.txt`);
-});
-
-// ------------------------------------------------------------------ storage / cache
-async function refreshCacheInfo() {
-  const el = $('#cacheInfo');
-  try {
-    let files = 0;
-    if (window.caches) for (const k of await caches.keys()) files += (await (await caches.open(k)).keys()).length;
-    const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
-    const mb = est ? (est.usage / 1048576).toFixed(0) : '?';
-    el.textContent = `သိမ်းထားသော ဖိုင် ${files} ခု · အသုံးပြုနေသော နေရာ ≈ ${mb} MB (ဒီ website စုစုပေါင်း)`;
-  } catch { el.textContent = 'သိမ်းဆည်းမှု အချက်အလက် ဖတ်မရပါ'; }
-}
-$('#btnClearCache').addEventListener('click', async () => {
-  if (!confirm('ဒေါင်းလုပ်လုပ်ထားသော မော်ဒယ်အားလုံး ဖျက်မလား? နောက်တစ်ခါသုံးလျှင် ပြန်ဒေါင်းရပါမည်။')) return;
-  try {
-    await call('reset');
-    if (window.caches) for (const k of await caches.keys()) if (!k.startsWith('zmv-shell')) await caches.delete(k);
-    store.set('offlineReady', '');
-    updateBadge();
-    if (indexedDB.databases) for (const db of await indexedDB.databases()) if (db.name && /transformers|onnx|kokoro/i.test(db.name)) indexedDB.deleteDatabase(db.name);
-    $('#cacheInfo').textContent = 'ရှင်းပြီးပါပြီ ✔';
-  } catch (e) { $('#cacheInfo').textContent = '⚠ ' + e.message; }
-  setTimeout(refreshCacheInfo, 1500);
-});
-
-if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-renderVoices();
-refreshCacheInfo();
-
-
-// ------------------------------------------------------------------ offline preparation
-function updateBadge() {
-  const b = $('#offlineBadge');
-  const ready = store.get('offlineReady', '') === '1';
-  b.textContent = ready ? '● 100% Client-Side · Offline Ready ✔' : '● 100% Client-Side · Offline: မပြင်ဆင်ရသေး';
-  b.className = 'text-xs px-3 py-1 rounded-full border ' + (ready ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300' : 'border-amber-400/40 bg-amber-400/10 text-amber-300');
-}
-$('#btnPrepare').addEventListener('click', async () => {
-  if (busy) return;
-  if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) {
-    $('#prepStatus').textContent = '⚠ စာမျက်နှာကို တစ်ကြိမ် Refresh လုပ်ပြီးမှ ပြန်နှိပ်ပါ (offline စနစ် စတင်ရန်လိုသည်)။'; return;
+    ctx = new AudioContext({ sampleRate: 16000 });
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
+    await ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    const node = new AudioWorkletNode(ctx, 'tap');
+    ctx.createMediaStreamSource(stream).connect(node);
+    const state = { stream, ctx, node, parts: [], length: 0, silent: 0, voiced: 0 };
+    node.port.onmessage = ({ data }) => {
+      state.parts.push(data);
+      state.length += data.length;
+      const rms = Math.sqrt(data.reduce((s, x) => s + x * x, 0) / data.length);
+      $('#level').style.width = Math.min(100, rms * 600) + '%';
+      if (rms > 0.012) { state.voiced += data.length; state.silent = 0; }
+      else state.silent += data.length;
+      const paused = state.voiced > 8000 && state.silent > 11000;
+      if (paused || state.length > 16000 * 15) flush(state);
+    };
+    rec = state;
+    $('#pulse').classList.remove('hidden');
+    $('#rec-stop').disabled = false;
+  } catch (e) {
+    stream?.getTracks().forEach((t) => t.stop());
+    ctx?.close();
+    $('#rec-start').disabled = false;
+    toast('⚠ Microphone ဖွင့်မရပါ: ' + e.message);
   }
-  busy = true; $('#btnPrepare').disabled = true;
-  useUi('#prepBar', '#prepStatus');
-  try {
-    const what = { mya: $('#pMya').checked, kokoro: $('#pKokoro').checked, stt: $('#pStt').checked };
-    await call('prepare', { what, config: getConfig() });
-    if (what.mya) {
-      let i = 0;
-      for (const v of VOICES) {
-        $('#prepStatus').textContent = `voice နမူနာ ဖန်တီးနေသည် ${++i}/${VOICES.length}…`;
-        $('#prepBar').style.width = Math.round(i / VOICES.length * 100) + '%';
-        await getSample(v);
-      }
-    }
-    $('#prepBar').style.width = '100%';
-    $('#prepStatus').textContent = 'ပြီးပါပြီ ✔ အင်တာနက်ပိတ်ပြီး စမ်းကြည့်နိုင်ပါပြီ။';
-    store.set('offlineReady', '1'); updateBadge();
-  } catch (err) { $('#prepStatus').textContent = '⚠ ' + err.message; }
-  finally { busy = false; $('#btnPrepare').disabled = false; refreshCacheInfo(); }
-});
+}
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW:', e));
-updateBadge();
+function flush(state) {
+  if (state.voiced > 3200) {
+    const samples = new Float32Array(Math.max(state.length, 8000)); // pad very short words to 0.5 s
+    let o = 0;
+    for (const p of state.parts) { samples.set(p, o); o += p.length; }
+    transcribe(samples);
+  }
+  Object.assign(state, { parts: [], length: 0, silent: 0, voiced: 0 });
+}
+
+function stopRecording() {
+  if (!rec) return;
+  rec.node.port.onmessage = null;
+  flush(rec);
+  rec.stream.getTracks().forEach((t) => t.stop());
+  rec.ctx.close();
+  rec = null;
+  $('#level').style.width = '0';
+  $('#pulse').classList.add('hidden');
+  $('#rec-start').disabled = false;
+  $('#rec-stop').disabled = true;
+}
+
+/* ───────────── Storage ───────────── */
+
+async function updateStorage() {
+  const est = await navigator.storage?.estimate?.();
+  if (est) $('#storage-used').textContent = `အသုံးပြုထား: ${(est.usage / 1048576).toFixed(0)} MB`;
+}
+
+async function clearStorage() {
+  if (!confirm('သိမ်းထားသော ONNX model များ အားလုံးကို ရှင်းမည်လား? နောက်တစ်ကြိမ် ပြန်ဒေါင်းရပါမည်။')) return;
+  worker.terminate();
+  jobs.forEach((j) => j.reject(new Error('cancelled')));
+  jobs.clear();
+  const keys = await caches.keys();
+  await Promise.all(keys.filter((k) => /^zmv-models|transformers-cache|kokoro-voices/.test(k)).map((k) => caches.delete(k)));
+  startWorker();
+  await updateStorage();
+  toast('ရှင်းပြီးပါပြီ (ကိုယ်ပိုင်အသံ profile များ ကျန်ပါသည်)');
+}
+
+/* ───────────── Wiring ───────────── */
+
+function onTextChange() {
+  $('#count').textContent = [...$('#text').value].length.toLocaleString();
+  store.set('text', $('#text').value);
+  renderStoryMap();
+}
+
+function insertAtCursor(s) {
+  const t = $('#text');
+  t.setRangeText(s, t.selectionStart, t.selectionEnd, 'end');
+  t.focus();
+  onTextChange();
+}
+
+async function init() {
+  startWorker();
+  if (!navigator.gpu) $('#backend option[value="webgpu"]').disabled = true;
+
+  $('#tab-tts').onclick = () => setTab('tts');
+  $('#tab-stt').onclick = () => setTab('stt');
+  $('#text').value = store.get('text', '');
+  $('#text').oninput = onTextChange;
+  $('#clear').onclick = () => { $('#text').value = ''; onTextChange(); };
+  $('#txt-file').onchange = async (e) => {
+    const f = e.target.files[0];
+    if (f) { $('#text').value = await f.text(); onTextChange(); }
+    e.target.value = '';
+  };
+  $('#speed').oninput = (e) => { $('#speed-val').textContent = Number(e.target.value).toFixed(1) + 'x'; };
+  document.querySelectorAll('[data-pause]').forEach((b) => { b.onclick = () => insertAtCursor(`[ရပ် ${b.dataset.pause}s]`); });
+  $('#story').onchange = renderStoryMap;
+  $('#story-map').onchange = (e) => {
+    const map = store.get('map', {});
+    map[e.target.dataset.speaker] = e.target.value;
+    store.set('map', map);
+  };
+
+  $('#voices').onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const { select, preview: pv, delete: del } = b.dataset;
+    if (select) { selected = select; store.set('voice', select); renderVoices(); }
+    if (pv) preview(pv);
+    if (del) {
+      await idb('readwrite', (s) => s.delete(del)).catch(() => {});
+      custom = custom.filter((v) => v.id !== del);
+      if (selected === del) selected = 'khinnwe';
+      renderVoices();
+    }
+  };
+  $('#pack-files').onchange = async (e) => { await addPack(e.target.files); e.target.value = ''; };
+  $('#ref-file').onchange = async (e) => { await addReference(e.target.files[0]); e.target.value = ''; };
+
+  $('#generate').onclick = generate;
+  $('#cancel').onclick = () => worker.postMessage({ type: 'cancel' });
+  $('#play').onclick = () => (audio.paused ? audio.play() : audio.pause());
+  $('#wave').onclick = (e) => {
+    audio.currentTime = (e.offsetX / e.target.clientWidth) * Number(audio.dataset.seconds);
+  };
+  $('#save-wav').onclick = () => wavBlob && download(wavBlob, `zaw-marn-voice-${Date.now()}.wav`);
+  $('#share').onclick = share;
+
+  $('#dict-form').onsubmit = (e) => {
+    e.preventDefault();
+    const from = $('#dict-from').value.trim(), to = $('#dict-to').value.trim();
+    if (!from) return;
+    store.set('dict', [...store.get('dict', []).filter((d) => d.from !== from), { from, to }]);
+    e.target.reset();
+    renderDict();
+  };
+  $('#dict-list').onclick = (e) => {
+    const i = e.target.dataset.rm;
+    if (i === undefined) return;
+    store.set('dict', store.get('dict', []).filter((_, n) => n !== Number(i)));
+    renderDict();
+  };
+
+  $('#rec-start').onclick = startRecording;
+  $('#rec-stop').onclick = stopRecording;
+  $('#audio-file').onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try { transcribe(await decodeTo16k(f)); } catch (err) { toast('⚠ ' + err.message); }
+  };
+  $('#copy').onclick = () => navigator.clipboard.writeText($('#transcript').value).then(() => toast('ကူးပြီးပါပြီ'), () => toast('ကူးမရပါ'));
+  $('#save-txt').onclick = () => download(new Blob([$('#transcript').value], { type: 'text/plain;charset=utf-8' }), 'transcript.txt');
+
+  $('#clear-storage').onclick = clearStorage;
+  window.addEventListener('resize', drawWave);
+
+  onTextChange();
+  renderDict();
+  renderVoices();
+  custom = await idb('readonly', (s) => s.getAll()).catch(() => []);
+  renderVoices();
+  navigator.storage?.persist?.();
+  updateStorage();
+  setInterval(updateStorage, 15000);
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+init();
