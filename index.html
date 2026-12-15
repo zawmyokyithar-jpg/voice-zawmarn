@@ -1,181 +1,169 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="my">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Zaw Marn Voice</title>
-<meta name="theme-color" content="#0b0b17">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Myanmar:wght@400;600;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
-<script src="https://cdn.tailwindcss.com/3.4.17"></script>
-<style>
-  body{font-family:'Noto Sans Myanmar','Inter',system-ui,sans-serif;background:radial-gradient(1200px 600px at 10% -10%,#1b1038 0,transparent 60%),radial-gradient(900px 500px at 100% 0,#06303a 0,transparent 55%),#0b0b17;color:#e8e8f5;min-height:100vh;line-height:1.7}
-  .card{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);border-radius:1rem}
-  .btn{border-radius:.75rem;padding:.55rem .9rem;font-weight:600;font-size:.9rem;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);transition:.15s}
-  .btn:hover{background:rgba(255,255,255,.13)}
-  .btn:disabled{opacity:.45;cursor:not-allowed}
-  .btn-primary{background:linear-gradient(90deg,#06b6d4,#8b5cf6 60%,#ec4899);border:0;color:#fff;box-shadow:0 0 22px rgba(139,92,246,.35)}
-  .btn-primary:hover{filter:brightness(1.12)}
-  .tab{padding:.6rem 1.1rem;border-radius:.8rem;font-weight:700;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05)}
-  .tab.active{background:linear-gradient(90deg,#06b6d4,#8b5cf6);border-color:transparent;color:#fff}
-  .field{width:100%;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.14);border-radius:.8rem;padding:.8rem;color:#fff;outline:none}
-  .field:focus{border-color:#22d3ee;box-shadow:0 0 0 3px rgba(34,211,238,.18)}
-  .voice{cursor:pointer;border:1px solid rgba(255,255,255,.1);border-radius:.8rem;padding:.6rem .7rem;background:rgba(0,0,0,.25);display:flex;align-items:center;justify-content:space-between;gap:.5rem}
-  .voice.sel{border-color:#22d3ee;background:rgba(34,211,238,.1);box-shadow:0 0 14px rgba(34,211,238,.25)}
-  .sw{position:relative;width:46px;height:26px;background:#333;border-radius:99px;transition:.2s;flex:none}
-  .sw::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.2s}
-  input:checked+.sw{background:#8b5cf6}
-  input:checked+.sw::after{left:23px}
-  @keyframes pulse-ring{0%{box-shadow:0 0 0 0 rgba(239,68,68,.7)}100%{box-shadow:0 0 0 22px rgba(239,68,68,0)}}
-  .mic-live{animation:pulse-ring 1.2s infinite;background:#ef4444!important}
-  .hidden-x{display:none}
-  input[type=range]{accent-color:#22d3ee}
-  details>summary{cursor:pointer;list-style:none}
-  details>summary::-webkit-details-marker{display:none}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zaw Marn Voice</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: 'Pyidaungsu', 'Noto Sans Myanmar', 'Padauk', 'Myanmar Text', system-ui, sans-serif; line-height: 1.8; }
+    .btn { border-radius: .75rem; padding: .5rem .9rem; background: #334155; cursor: pointer; }
+    .btn:hover { background: #475569; }
+    .btn:disabled { opacity: .4; cursor: not-allowed; }
+    :focus-visible, label.btn:focus-within { outline: 2px solid #34d399; outline-offset: 2px; }
+  </style>
 </head>
-<body class="pb-16">
-<div class="max-w-3xl mx-auto px-3 pt-4">
+<body class="min-h-screen bg-slate-950 text-slate-100">
+  <div class="mx-auto max-w-3xl px-4 py-5">
 
-  <!-- Header -->
-  <header class="mb-4">
-    <div class="flex flex-wrap items-center gap-2 justify-between">
-      <h1 class="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-cyan-300 via-violet-400 to-pink-400">Zaw Marn Voice</h1>
-      <span id="offlineBadge" class="text-xs px-3 py-1 rounded-full border border-emerald-400/40 bg-emerald-400/10 text-emerald-300">● 100% Client-Side / Offline Ready</span>
-    </div>
-    <nav class="flex gap-2 mt-3">
-      <button id="tabTts" class="tab active flex-1" data-tab="tts">🔊 စာ → အသံ</button>
-      <button id="tabStt" class="tab flex-1" data-tab="stt">🎤 အသံ → စာ</button>
-    </nav>
-  </header>
+    <header class="mb-5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h1 class="text-2xl font-bold">Zaw Marn Voice</h1>
+        <span class="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-300">● 100% Client-Side / Offline Ready</span>
+      </div>
+      <nav class="mt-4 grid grid-cols-2 gap-1 rounded-2xl bg-slate-900 p-1" role="tablist">
+        <button id="tab-tts" role="tab" aria-selected="true" class="rounded-xl py-2 font-semibold bg-emerald-500 text-slate-950">🔊 စာ → အသံ</button>
+        <button id="tab-stt" role="tab" aria-selected="false" class="rounded-xl py-2 font-semibold">🎤 အသံ → စာ</button>
+      </nav>
+    </header>
 
-  <!-- ================= TTS ================= -->
-  <section id="panelTts" class="space-y-3">
-    <div class="card p-3">
-      <div class="flex items-center justify-between mb-2 text-sm">
-        <span>စာလုံးရေ: <b id="charCount" class="text-cyan-300">0</b></span>
-        <div class="flex gap-2">
-          <button id="btnClear" class="btn">🧹 အသစ်စမည်</button>
-          <button id="btnTxt" class="btn">📄 TXT ဖိုင်တင်မည်</button>
-          <input id="txtFile" type="file" accept=".txt,text/plain" class="hidden-x">
+    <!-- ───── Text to speech ───── -->
+    <main id="panel-tts" class="space-y-4">
+      <section class="rounded-2xl bg-slate-900 p-4">
+        <label for="text" class="sr-only">ဖတ်ရန် စာသား</label>
+        <textarea id="text" rows="7" class="w-full resize-y rounded-xl bg-slate-800 p-3" placeholder="ဒီနေရာမှာ စာရိုက်ပါ…"></textarea>
+        <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span class="text-slate-400">စာလုံးရေ: <b id="count">0</b></span>
+          <span class="flex gap-2">
+            <button id="clear" class="btn">🧹 အသစ်စမည်</button>
+            <label class="btn">📄 TXT ဖိုင်တင်မည်<input id="txt-file" type="file" accept=".txt,text/plain" class="sr-only"></label>
+          </span>
         </div>
-      </div>
-      <textarea id="text" rows="8" class="field" placeholder="ဒီမှာ စာရိုက်ပါ… (Burmese / English)"></textarea>
 
-      <div class="mt-3 flex flex-wrap items-center gap-3">
-        <div class="flex items-center gap-2 flex-1 min-w-[200px]">
-          <span class="text-sm whitespace-nowrap">အမြန်နှုန်း</span>
-          <input id="speed" type="range" min="0.5" max="2" step="0.1" value="1" class="flex-1">
-          <b id="speedVal" class="text-cyan-300 w-10 text-right">1.0x</b>
+        <div class="mt-4 flex flex-wrap items-center gap-3 text-sm">
+          <label class="flex min-w-[220px] flex-1 items-center gap-3">Speed
+            <input id="speed" type="range" min="0.5" max="2" step="0.1" value="1" class="flex-1 accent-emerald-400">
+            <b id="speed-val">1.0x</b>
+          </label>
+          <button data-pause="1" class="btn">[ရပ် 1s]</button>
+          <button data-pause="2" class="btn">[ရပ် 2s]</button>
         </div>
-        <div class="flex gap-2">
-          <button class="btn" data-pause="1">[ရပ် 1s]</button>
-          <button class="btn" data-pause="2">[ရပ် 2s]</button>
+
+        <label class="mt-4 flex items-center gap-2"><input id="story" type="checkbox" class="h-5 w-5 accent-emerald-400"> 📖 ဇာတ်လမ်း mode</label>
+        <div id="story-map" class="mt-2 hidden space-y-2 rounded-xl border border-slate-700 p-3"></div>
+      </section>
+
+      <section id="voices" class="space-y-4 rounded-2xl bg-slate-900 p-4">
+        <div>
+          <h2 class="mb-2 font-semibold">🧸 ကလေးနှင့် ကာတွန်းအသံ</h2>
+          <div id="voices-kids" class="grid grid-cols-2 gap-2 sm:grid-cols-3"></div>
         </div>
+        <div>
+          <h2 class="mb-2 font-semibold">🧑 လူကြီးအသံ</h2>
+          <div id="voices-adult" class="grid grid-cols-2 gap-2 sm:grid-cols-4"></div>
+        </div>
+        <div>
+          <h2 class="mb-2 font-semibold">🧬 ကိုယ်ပိုင်အသံ (Custom Voice)</h2>
+          <div class="mb-2 space-y-2 rounded-xl border border-dashed border-slate-600 p-3 text-sm">
+            <div class="flex flex-wrap gap-2">
+              <input id="custom-name" class="min-w-0 flex-1 rounded-lg bg-slate-800 p-2" placeholder="အသံအမည်" aria-label="အသံအမည်">
+              <select id="custom-base" class="rounded-lg bg-slate-800 p-2" aria-label="Base voice">
+                <option>thazin</option><option>shoon</option><option>ko-banyar</option><option>htet-myat</option>
+              </select>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <label class="btn">⬆ Voice pack / voice.json<input id="pack-files" type="file" multiple accept=".onnx,.json" class="sr-only"></label>
+              <label class="btn">🎙 နမူနာအသံ (pitch match)<input id="ref-file" type="file" accept="audio/*,.m4a" class="sr-only"></label>
+            </div>
+            <p class="text-xs text-slate-400">Voice pack = သင့်အသံဖြင့် fine-tune လုပ်ထားသော encoder.onnx, decoder.onnx, voice.json။ နမူနာအသံသည် အနိမ့်အမြင့်ကိုသာ တူအောင်ချိန်ပြီး အသံကို clone မလုပ်ပါ။</p>
+          </div>
+          <div id="voices-custom" class="grid grid-cols-2 gap-2 sm:grid-cols-3"></div>
+        </div>
+        <div>
+          <h2 class="mb-2 font-semibold">🇬🇧 English (Kokoro-82M)</h2>
+          <div id="voices-en" class="grid grid-cols-2 gap-2 sm:grid-cols-3"></div>
+        </div>
+        <label class="flex items-center gap-2 text-sm text-slate-400">Backend
+          <select id="backend" class="rounded-lg bg-slate-800 p-2 text-slate-100">
+            <option value="wasm">WASM (အကြံပြု)</option>
+            <option value="webgpu">WebGPU (စမ်းသပ်)</option>
+          </select>
+        </label>
+        <p class="text-xs text-slate-500">မြန်မာအသံတစ်ခုလျှင် ပထမအကြိမ် ~181 MB ဒေါင်းရပါမည်။</p>
+      </section>
+
+      <div>
+        <button id="generate" class="w-full rounded-2xl bg-emerald-500 py-4 text-xl font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50">အသံထုတ်မည်</button>
+        <div id="tts-progress" class="mt-2 hidden" aria-live="polite">
+          <div class="h-2 overflow-hidden rounded-full bg-slate-800"><div id="tts-bar" class="h-full w-0 bg-emerald-400 transition-all"></div></div>
+          <p id="tts-status" class="mt-1 break-all text-xs text-slate-400"></p>
+        </div>
+        <button id="cancel" class="btn mt-2 hidden text-sm">✕ ပယ်ဖျက်မည်</button>
       </div>
 
-      <label class="mt-3 flex items-center gap-3 cursor-pointer">
-        <input id="storyToggle" type="checkbox" class="sr-only">
-        <span class="sw"></span>
-        <span class="font-semibold">📖 ဇာတ်လမ်း mode</span>
-      </label>
-      <div id="storyBox" class="hidden-x mt-2 p-3 rounded-xl border border-violet-400/30 bg-violet-400/5">
-        <p class="text-xs text-slate-300 mb-2">စာကြောင်းတစ်ကြောင်းချင်းစီကို <code class="text-pink-300">ဇာတ်ကောင်အမည်: စကားပြော</code> ပုံစံဖြင့် ရေးပါ။ အမည်မပါသော စာကြောင်းများကို အောက်က ရွေးထားသော အသံဖြင့် ဖတ်ပါမည်။</p>
-        <div id="charMap" class="space-y-2"></div>
-      </div>
-    </div>
+      <section id="player" class="hidden rounded-2xl bg-slate-900 p-4">
+        <canvas id="wave" class="h-20 w-full cursor-pointer"></canvas>
+        <div class="mt-3 flex flex-wrap items-center gap-3">
+          <button id="play" class="h-12 w-12 rounded-full bg-emerald-500 text-xl text-slate-950" aria-label="Play / Pause">▶</button>
+          <span id="time" class="text-sm text-slate-400">0:00 / 0:00</span>
+          <span class="ml-auto flex gap-2">
+            <button id="save-wav" class="btn">⬇ WAV ဒေါင်းလုပ်</button>
+            <button id="share" class="btn">↗ Share</button>
+          </span>
+        </div>
+      </section>
 
-    <!-- Voices -->
-    <div class="card p-3">
-      <h2 class="font-bold mb-2">🎙 အသံရွေးရန်</h2>
-      <div id="voices" class="space-y-3"></div>
-      <p class="text-xs text-slate-400 mt-2">မှတ်ချက် - မြန်မာအသံများသည် MMS မော်ဒယ်တစ်ခုတည်းကို pitch ချိန်ညှိထားခြင်းသာ ဖြစ်ပြီး လူအမျိုးမျိုး အစစ်မဟုတ်ပါ။ အင်္ဂလိပ်စာအတွက် Kokoro အသံအမျိုးမျိုး သုံးပါသည်။</p>
-    </div>
+      <details class="rounded-2xl bg-slate-900 p-4">
+        <summary class="cursor-pointer font-semibold">🔧 အသံထွက် ပြင်မည်</summary>
+        <form id="dict-form" class="mt-3 flex flex-wrap gap-2">
+          <input id="dict-from" class="min-w-0 flex-1 rounded-lg bg-slate-800 p-2" placeholder="မူရင်းစာ (ဥပမာ Facebook)" aria-label="မူရင်းစာ">
+          <input id="dict-to" class="min-w-0 flex-1 rounded-lg bg-slate-800 p-2" placeholder="ဖတ်စေချင်သည့်ပုံ (ဖေ့စ်ဘွတ်ခ်)" aria-label="ဖတ်စေချင်သည့်ပုံ">
+          <button class="btn">ထည့်မည်</button>
+        </form>
+        <ul id="dict-list" class="mt-3 space-y-1 text-sm"></ul>
+      </details>
+    </main>
 
-    <!-- Generate -->
-    <div class="card p-3">
-      <button id="btnGen" class="btn btn-primary w-full text-lg py-3">အသံထုတ်မည်</button>
-      <div class="mt-2 h-2 rounded bg-white/10 overflow-hidden"><div id="progBar" class="h-full w-0 bg-gradient-to-r from-cyan-400 to-violet-500 transition-all"></div></div>
-      <p id="modelStatus" class="text-sm text-slate-300 mt-2 break-words">ပထမဆုံးအကြိမ် မော်ဒယ်ဒေါင်းလုပ် ~180MB လောက်ရှိနိုင်ပါသည် (Wi-Fi သုံးပါ)။ ပြီးလျှင် offline သုံးနိုင်ပါသည်။</p>
-    </div>
+    <!-- ───── Speech to text ───── -->
+    <main id="panel-stt" class="hidden space-y-4">
+      <section class="rounded-2xl bg-slate-900 p-4 text-center">
+        <div id="pulse" class="mb-3 hidden text-rose-400"><span class="inline-block h-3 w-3 animate-ping rounded-full bg-rose-500"></span> <span class="ml-2">နားထောင်နေသည်…</span></div>
+        <div class="mx-auto mb-3 h-1.5 max-w-xs overflow-hidden rounded-full bg-slate-800"><div id="level" class="h-full w-0 bg-rose-400"></div></div>
+        <div class="flex flex-wrap justify-center gap-3">
+          <button id="rec-start" class="rounded-2xl bg-emerald-500 px-8 py-4 text-lg font-bold text-slate-950 disabled:opacity-40">🎤 စပြောမည်</button>
+          <button id="rec-stop" disabled class="rounded-2xl bg-rose-500 px-8 py-4 text-lg font-bold disabled:opacity-40">⏹ ရပ်မည်</button>
+        </div>
+        <label class="btn mt-4 inline-block">📁 အသံဖိုင်တင်မည်<input id="audio-file" type="file" accept="audio/mpeg,audio/wav,audio/mp4,.mp3,.wav,.m4a" class="sr-only"></label>
+        <p class="mt-2 text-xs text-slate-500">ပထမအကြိမ် ~78 MB ဒေါင်းရပါမည်။</p>
+        <div id="stt-progress" class="mt-3 hidden text-left" aria-live="polite">
+          <div class="h-2 overflow-hidden rounded-full bg-slate-800"><div id="stt-bar" class="h-full w-0 bg-emerald-400 transition-all"></div></div>
+          <p id="stt-status" class="mt-1 break-all text-xs text-slate-400"></p>
+        </div>
+      </section>
+      <section class="rounded-2xl bg-slate-900 p-4">
+        <label for="transcript" class="font-semibold">📝 စာသား</label>
+        <textarea id="transcript" rows="9" class="mt-2 w-full resize-y rounded-xl bg-slate-800 p-3" aria-live="polite"></textarea>
+        <div class="mt-2 flex gap-2">
+          <button id="copy" class="btn">📋 ကူးမည်</button>
+          <button id="save-txt" class="btn">⬇ TXT ဒေါင်းလုပ်</button>
+        </div>
+      </section>
+    </main>
 
-    <!-- Output -->
-    <div id="outCard" class="card p-3 hidden-x">
-      <h2 class="font-bold mb-2">▶ ထွက်လာသော အသံ</h2>
-      <audio id="player" controls class="w-full"></audio>
-      <div class="flex gap-2 mt-3">
-        <button id="btnWav" class="btn flex-1">⬇ WAV ဒေါင်းလုပ်</button>
-        <button id="btnShare" class="btn flex-1">📤 Share</button>
+    <footer class="mt-8 border-t border-slate-800 pt-4 text-sm text-slate-400">
+      <div class="flex flex-wrap items-center gap-3">
+        <button id="clear-storage" class="btn text-slate-100">📦 ဖုန်းထဲ သိမ်းထားတာ / ရှင်းမည်</button>
+        <span id="storage-used"></span>
       </div>
-    </div>
+      <p class="mt-3">🔒 သင့်စာသားနှင့် အသံများကို ဤစက်ထဲတွင်သာ လုပ်ဆောင်ပြီး server သို့ မပို့ပါ။ Model နှင့် library များကို ဒေါင်းရန်သာ အင်တာနက် လိုပါသည်။</p>
+      <p class="mt-2 text-xs">Credits: <a class="underline" href="https://huggingface.co/YeeNyunn/nara-mini-v1">Nara Mini v1</a> by Nara contributors (<a class="underline" href="https://naraaudio.app">naraaudio.app</a>, Apache-2.0) ·
+        <a class="underline" href="https://github.com/kowinhtike/SagaPyaw">SagaPyaw</a> (Apache-2.0) ·
+        <a class="underline" href="https://huggingface.co/hexgrad/Kokoro-82M">Kokoro-82M</a> (Apache-2.0) ·
+        <a class="underline" href="https://huggingface.co/freococo/myanmar_asr">freococo/myanmar_asr</a>, ONNX export by <a class="underline" href="https://huggingface.co/thura2/freococo-myanmar-asr-onnx">thura2</a> (Apache-2.0) · ONNX Runtime Web</p>
+    </footer>
+  </div>
 
-    <!-- Advanced -->
-    <details class="card p-3">
-      <summary class="font-bold">🔧 အသံထွက် ပြင်မည်</summary>
-      <p class="text-xs text-slate-300 my-2">စာလုံးတစ်လုံးချင်း အသံထွက်မှားလျှင် တစ်ကြောင်းလျှင် <code class="text-pink-300">မူရင်း=အသံထွက်</code> ပုံစံဖြင့် ထည့်ပါ။</p>
-      <textarea id="dict" rows="4" class="field" placeholder="ဥပမာ&#10;ဇော်မာန်=ဇော်မာန်း"></textarea>
-      <div class="mt-3 pt-3 border-t border-white/10 space-y-2 text-xs">
-        <p class="font-semibold text-sm">Model settings</p>
-        <label class="block">Burmese TTS (sherpa-onnx MMS folder URL — model.onnx + tokens.txt ရှိရမည်)
-          <input id="mMya" class="field mt-1" value="https://huggingface.co/willwade/mms-tts-multilingual-models-onnx/resolve/main/mya"></label>
-        <label class="block">Kokoro (English)
-          <input id="mKokoro" class="field mt-1" value="onnx-community/Kokoro-82M-v1.0-ONNX"></label>
-        <label class="block">Speech-to-Text (Whisper ONNX)
-          <input id="mStt" class="field mt-1" value="onnx-community/whisper-base"></label>
-        <button id="btnSaveCfg" class="btn">သိမ်းမည်</button>
-      </div>
-    </details>
-  </section>
-
-  <!-- ================= STT ================= -->
-  <section id="panelStt" class="space-y-3 hidden-x">
-    <div class="card p-4 text-center">
-      <div class="flex justify-center my-3">
-        <div id="micDot" class="w-20 h-20 rounded-full bg-violet-600 flex items-center justify-center text-4xl">🎤</div>
-      </div>
-      <div class="flex gap-2 justify-center flex-wrap">
-        <button id="btnRec" class="btn btn-primary">🎤 စပြောမည်</button>
-        <button id="btnStop" class="btn" disabled>⏹ ရပ်မည်</button>
-        <button id="btnAudio" class="btn">📁 အသံဖိုင်တင်မည်</button>
-        <input id="audioFile" type="file" accept=".mp3,.wav,.m4a,audio/*" class="hidden-x">
-      </div>
-      <p id="sttStatus" class="text-xs text-slate-300 mt-3">အသင့်ဖြစ်ပါပြီ။ ပထမအကြိမ် Whisper မော်ဒယ် ဒေါင်းလုပ်လုပ်ရပါမည်။</p>
-      <div class="mt-2 h-2 rounded bg-white/10 overflow-hidden"><div id="sttBar" class="h-full w-0 bg-gradient-to-r from-cyan-400 to-violet-500 transition-all"></div></div>
-    </div>
-    <div class="card p-3">
-      <textarea id="transcript" rows="10" class="field" placeholder="စာသား ဒီမှာ ပေါ်လာပါမည်…"></textarea>
-      <div class="flex gap-2 mt-3">
-        <button id="btnCopy" class="btn flex-1">📋 ကူးမည်</button>
-        <button id="btnTxtDl" class="btn flex-1">⬇ TXT ဒေါင်းလုပ်</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- ================= Footer ================= -->
-  <footer class="mt-6 space-y-3">
-    <div class="card p-3">
-      <h3 class="font-bold">⬇ Offline သုံးရန် အားလုံးဒေါင်းလုပ်</h3>
-      <p class="text-xs text-slate-300 my-2">Wi-Fi ဖြင့် တစ်ကြိမ်သာ နှိပ်ပါ။ မော်ဒယ်များ၊ library များနှင့် voice နမူနာအသံ ၆ ခု ဒေါင်းလုပ်/ဖန်တီးပြီး ဖုန်းထဲ သိမ်းပါမည်။ ပြီးလျှင် အင်တာနက်မရှိဘဲ သုံးနိုင်ပါသည်။</p>
-      <div class="flex flex-wrap gap-3 text-sm mb-2">
-        <label class="flex items-center gap-1"><input id="pMya" type="checkbox" checked> မြန်မာ TTS (~115MB)</label>
-        <label class="flex items-center gap-1"><input id="pKokoro" type="checkbox" checked> English Kokoro (~90MB)</label>
-        <label class="flex items-center gap-1"><input id="pStt" type="checkbox" checked> Whisper STT</label>
-      </div>
-      <button id="btnPrepare" class="btn btn-primary w-full">⬇ Offline အတွက် ပြင်ဆင်မည်</button>
-      <div class="mt-2 h-2 rounded bg-white/10 overflow-hidden"><div id="prepBar" class="h-full w-0 bg-gradient-to-r from-cyan-400 to-violet-500 transition-all"></div></div>
-      <p id="prepStatus" class="text-xs text-slate-300 mt-2 break-words"></p>
-    </div>
-    <div class="card p-3">
-      <h3 class="font-bold">📦 ဖုန်းထဲ သိမ်းထားတာ / ရှင်းမည်</h3>
-      <p id="cacheInfo" class="text-xs text-slate-300 my-2">တွက်နေသည်…</p>
-      <button id="btnClearCache" class="btn">🗑 Offline မော်ဒယ်များ ရှင်းမည်</button>
-    </div>
-    <p class="text-xs text-slate-400 text-center leading-relaxed">
-      Powered by kokoro-js · @huggingface/transformers · ONNX Runtime Web (WASM) · Meta MMS-TTS · OpenAI Whisper (ONNX)<br>
-      🔒 စာ၊ အသံ၊ မိုက်ခရိုဖုန်းအသံ အားလုံးကို သင့်ဖုန်း/ကွန်ပျူတာထဲမှာပဲ ပြုလုပ်ပါသည်။ မည်သည့် server ကိုမှ မပို့ပါ (မော်ဒယ်ဒေါင်းလုပ်လုပ်ချိန်မှလွဲ၍)။
-    </p>
-  </footer>
-</div>
-<script type="module" src="main.js"></script>
+  <div id="toast" role="status" class="fixed inset-x-4 bottom-4 z-50 mx-auto hidden max-w-md rounded-xl border border-slate-600 bg-slate-800 p-3 text-center text-sm shadow-xl"></div>
+  <script type="module" src="main.js"></script>
 </body>
 </html>
