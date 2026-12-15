@@ -389,7 +389,7 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
       pcm = Float32Array.from(pcm);
       remember(key, pcm);
     }
-    u.pcm = shapeVoice(pcm, v.semitones, speed);
+    u.pcm = shapeVoice(pcm, v.semitones, speed * (v.tempo || 1));
     flushStream();
     post({ type: 'progress', id, done: ++n, total: speakable.length });
   }
