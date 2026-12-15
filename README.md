@@ -8,6 +8,11 @@ Put all files in one folder, then:
 Open http://localhost:8000. Opening index.html by double-click will not work (workers need a server).
 On a phone, the page must be served over HTTPS (for example GitHub Pages or Netlify), or the microphone and caching are blocked.
 
+## Voice samples (play without downloading the model)
+1. Open the app, expand **Site owner** in the footer, press **samples.json ထုတ်မည်**. This downloads the models once and renders one sample per voice.
+2. Upload the resulting `samples.json` next to `index.html`.
+3. After that, ▶ on a voice plays the sample instantly. Without the file, ▶ renders with the model instead.
+
 ## Speed
 - Sound starts after the first sentence; the WAV is ready when all sentences finish.
 - `sw.js` enables multi-threading after one automatic reload (localhost or HTTPS). If generation fails or hangs, untick **Multi-thread**.
