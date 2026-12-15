@@ -152,8 +152,8 @@ function setTab(tab) {
     $(`#panel-${t}`).classList.toggle('hidden', t !== tab);
     const b = $(`#tab-${t}`);
     b.setAttribute('aria-selected', t === tab);
-    b.classList.toggle('bg-emerald-500', t === tab);
-    b.classList.toggle('text-slate-950', t === tab);
+    b.classList.toggle('bg-red-500', t === tab);
+    b.classList.toggle('text-white', t === tab);
   }
 }
 
@@ -167,25 +167,22 @@ function download(blob, name) {
 
 /* ───────────── Voice cards & story mapping ───────────── */
 
-let voiceTab = store.get('vtab', 'f');
-const VTABS = [['f', '👩 အမျိုးသမီး'], ['m', '👨 အမျိုးသား'], ['kids', '🧸 ကလေး'], ['en', '🇬🇧 English'], ['custom', '🧬 ကိုယ်ပိုင်']];
+const GROUPS = [['kids', 'ကလေး နဲ့ ကာတွန်း'], ['f', 'အမျိုးသမီး'], ['m', 'အမျိုးသား'], ['en', 'English'], ['custom', 'ကိုယ်ပိုင်အသံ']];
 
 function renderVoices() {
-  $('#vtabs').innerHTML = VTABS.map(([g, l]) =>
-    `<button data-vtab="${g}" aria-pressed="${g === voiceTab}" class="chip ${g === voiceTab ? 'chip-on' : ''}">${l}</button>`).join('');
-  $('#custom-box').classList.toggle('hidden', voiceTab !== 'custom');
-  const row = (v) => `
-    <div class="vrow ${v.id === selected ? 'vrow-on' : ''}">
-      <button data-select="${esc(v.id)}" aria-pressed="${v.id === selected}" class="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <span class="text-xl leading-none">${v.icon}</span>
-        <span class="min-w-0"><span class="block truncate font-medium leading-snug">${esc(v.name)}</span>
-        <span class="block truncate text-[11px] leading-tight text-slate-400">${esc(v.note)}</span></span>
+  const card = (v) => `
+    <div class="vcard ${v.id === selected ? 'vcard-on' : ''}">
+      <button data-select="${esc(v.id)}" aria-pressed="${v.id === selected}" aria-label="${esc(v.name)} — ရွေးပြီး နားထောင်မည်" class="vsel">
+        <span data-preview="${esc(v.id)}" class="pbtn" aria-hidden="true">▶</span>
+        <span class="min-w-0 flex-1"><span class="vname">${esc(v.name)}</span><span class="vnote">${esc(v.note)}</span></span>
+        ${v.id === selected ? '<span class="tick">✓</span>' : ''}
       </button>
-      ${v.group === 'custom' ? `<button data-delete="${esc(v.id)}" class="px-1 text-rose-300" aria-label="ဖျက်မည်">🗑</button>` : ''}
-      <button data-preview="${esc(v.id)}" class="pbtn" aria-label="နမူနာ နားထောင်မည်">▶</button>
+      ${v.group === 'custom' ? `<button data-delete="${esc(v.id)}" class="px-1 text-red-300" aria-label="ဖျက်မည်">🗑</button>` : ''}
     </div>`;
-  const list = voices().filter((v) => v.group === voiceTab);
-  $('#voice-list').innerHTML = list.length ? list.map(row).join('') : '<p class="col-span-full py-2 text-sm text-slate-500">ကိုယ်ပိုင်အသံ မရှိသေးပါ</p>';
+  $('#voice-list').innerHTML = GROUPS.map(([g, label]) => {
+    const list = voices().filter((v) => v.group === g);
+    return list.length ? `<h3 class="gh">${label}</h3><div class="grid grid-cols-2 gap-1.5 sm:grid-cols-3">${list.map(card).join('')}</div>` : '';
+  }).join('');
   $('#picked').textContent = voiceById(selected).name;
   renderStoryMap();
   paintPlay();
@@ -617,10 +614,8 @@ async function init() {
   $('#voices').onclick = async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    const { select, preview: pv, delete: del, vtab } = b.dataset;
-    if (vtab) { voiceTab = vtab; store.set('vtab', vtab); renderVoices(); }
-    if (select) { selected = select; store.set('voice', select); renderVoices(); }
-    if (pv) togglePreview(pv);
+    const { select, delete: del } = b.dataset;
+    if (select) { selected = select; store.set('voice', select); renderVoices(); stopPreview(); togglePreview(select); }
     if (del) {
       await idb('readwrite', (s) => s.delete(del)).catch(() => {});
       custom = custom.filter((v) => v.id !== del);
