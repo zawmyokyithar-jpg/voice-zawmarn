@@ -10,27 +10,39 @@ const store = {
 /* ───────────── Voices ─────────────
  * Nara Mini v1 ships four adult voices. Child/cartoon voices are pitch effects on top of them.
  */
-const nara = (id, name, base, semitones, icon, note, group) =>
-  ({ id, name, icon, note, group, engine: 'nara', key: base, base, semitones });
+const nara = (id, name, base, semitones, icon, note, group, tempo = 1) =>
+  ({ id, name, icon, note, group, engine: 'nara', key: base, base, semitones, tempo });
 const kk = (id, name, icon, note) =>
   ({ id, name, icon, note, group: 'en', engine: 'kokoro', kokoroVoice: id, semitones: 0 });
 
+// Styles are pitch/tempo variations of the four Nara voices, not separate trained voices.
 const BUILTIN = [
-  nara('chocho', 'ချိုချိုကလေးမလေး', 'shoon', 4, '👧', 'Shoon + pitch effect', 'kids'),
-  nara('myamya', 'မြမြကလေး', 'thazin', 3, '🧒', 'Thazin + pitch effect', 'kids'),
-  nara('duck', 'ဘဲကလေး', 'shoon', 8, '🦆', 'Cartoon effect', 'kids'),
-  nara('khinnwe', 'ခင်နွယ်', 'thazin', 0, '👩', 'Thazin · အမျိုးသမီး', 'adult'),
-  nara('nwayoo', 'နွေဦး', 'shoon', 0, '👩‍💼', 'Shoon · အမျိုးသမီး', 'adult'),
-  nara('thura', 'သူရ', 'htet-myat', 0, '👨', 'Htet Myat · အမျိုးသား', 'adult'),
-  nara('koman', 'ကိုမာန်', 'ko-banyar', 0, '🧔', 'Ko Banyar · အမျိုးသား', 'adult'),
-  kk('af_heart', 'Heart', '🌸', 'Kokoro · English female'),
-  kk('am_michael', 'Michael', '🎙️', 'Kokoro · English male'),
+  nara('khinnwe', 'ခင်နွယ်', 'thazin', 0, '👩', 'ပုံမှန်', 'f'),
+  nara('nwayoo', 'နွေဦး', 'shoon', 0, '👩‍💼', 'ပုံမှန်', 'f'),
+  nara('f_clear', 'ကြည်လင်သံ', 'shoon', 1.5, '💧', 'ကြည်လင်', 'f'),
+  nara('f_soft', 'နူးညံ့သံ', 'thazin', -1, '🌸', 'နူးညံ့', 'f', 0.93),
+  nara('f_young', 'ငယ်ရွယ်သံ', 'shoon', 3.5, '🎀', 'ငယ်ရွယ်', 'f', 1.05),
+  nara('f_low', 'အနိမ့်သံ', 'thazin', -3, '🌙', 'အနိမ့်', 'f'),
+  nara('thura', 'သူရ', 'htet-myat', 0, '👨', 'ပုံမှန်', 'm'),
+  nara('koman', 'ကိုမာန်', 'ko-banyar', 0, '🧔', 'ပုံမှန်', 'm'),
+  nara('m_proud', 'မာနသံ', 'htet-myat', 1, '🦁', 'မာနကြီး', 'm', 1.04),
+  nara('m_deep', 'အသံနက်', 'ko-banyar', -4, '🌑', 'နက်ရှိုင်း', 'm', 0.96),
+  nara('m_mature', 'ရင့်ကျတ်သံ', 'htet-myat', -2, '🎻', 'ရင့်ကျတ်', 'm', 0.92),
+  nara('chocho', 'ချိုချိုကလေးမလေး', 'shoon', 4, '👧', 'ကလေးမလေး', 'kids'),
+  nara('myamya', 'မြမြကလေး', 'thazin', 3, '🧒', 'ကလေး', 'kids'),
+  nara('duck', 'ဘဲကလေး', 'shoon', 8, '🦆', 'ကာတွန်း', 'kids'),
+  kk('af_heart', 'Heart', '🌸', 'English · female'),
+  kk('am_michael', 'Michael', '🎙️', 'English · male'),
 ];
-const PREVIEW = { nara: 'မင်္ဂလာပါ။ ကျွန်တော့် အသံကို နားထောင်ကြည့်ပါ။', kokoro: 'Hello, this is a preview of my voice.' };
+const PREVIEW = {
+  nara: 'မြန်မာစကားကို မြန်မာလိုပီသစွာ အခမဲ့ကူးပြောင်းပေးမှာ ဖြစ်ပါတယ်။',
+  kokoro: 'Hello, this is a preview of my voice.',
+};
 
 let custom = [];
 const voices = () => [...BUILTIN, ...custom];
 let selected = store.get('voice', 'khinnwe');
+
 const voiceById = (id) => voices().find((v) => v.id === id) || BUILTIN[3];
 
 /* ───────────── Custom profiles (IndexedDB) ───────────── */
@@ -155,21 +167,28 @@ function download(blob, name) {
 
 /* ───────────── Voice cards & story mapping ───────────── */
 
+let voiceTab = store.get('vtab', 'f');
+const VTABS = [['f', '👩 အမျိုးသမီး'], ['m', '👨 အမျိုးသား'], ['kids', '🧸 ကလေး'], ['en', '🇬🇧 English'], ['custom', '🧬 ကိုယ်ပိုင်']];
+
 function renderVoices() {
-  const card = (v) => `
-    <div class="rounded-xl border p-3 ${v.id === selected ? 'border-emerald-400 bg-emerald-500/10' : 'border-slate-700 bg-slate-800/60'}">
-      <button data-select="${esc(v.id)}" aria-pressed="${v.id === selected}" class="w-full text-left">
-        <div class="text-2xl">${v.icon}</div>
-        <div class="font-semibold leading-loose">${esc(v.name)}</div>
-        <div class="text-xs text-slate-400">${esc(v.note)}</div>
+  $('#vtabs').innerHTML = VTABS.map(([g, l]) =>
+    `<button data-vtab="${g}" aria-pressed="${g === voiceTab}" class="chip ${g === voiceTab ? 'chip-on' : ''}">${l}</button>`).join('');
+  $('#custom-box').classList.toggle('hidden', voiceTab !== 'custom');
+  const row = (v) => `
+    <div class="vrow ${v.id === selected ? 'vrow-on' : ''}">
+      <button data-select="${esc(v.id)}" aria-pressed="${v.id === selected}" class="flex min-w-0 flex-1 items-center gap-2 text-left">
+        <span class="text-xl leading-none">${v.icon}</span>
+        <span class="min-w-0"><span class="block truncate font-medium leading-snug">${esc(v.name)}</span>
+        <span class="block truncate text-[11px] leading-tight text-slate-400">${esc(v.note)}</span></span>
       </button>
-      <div class="mt-2 flex gap-2">
-        <button data-preview="${esc(v.id)}" class="rounded-lg bg-slate-700 px-2 py-1 text-xs hover:bg-slate-600">▶ Preview Audio</button>
-        ${v.group === 'custom' ? `<button data-delete="${esc(v.id)}" class="rounded-lg px-2 py-1 text-xs text-rose-300" aria-label="ဖျက်မည်">🗑</button>` : ''}
-      </div>
+      ${v.group === 'custom' ? `<button data-delete="${esc(v.id)}" class="px-1 text-rose-300" aria-label="ဖျက်မည်">🗑</button>` : ''}
+      <button data-preview="${esc(v.id)}" class="pbtn" aria-label="နမူနာ နားထောင်မည်">▶</button>
     </div>`;
-  for (const g of ['kids', 'adult', 'custom', 'en']) $(`#voices-${g}`).innerHTML = voices().filter((v) => v.group === g).map(card).join('');
+  const list = voices().filter((v) => v.group === voiceTab);
+  $('#voice-list').innerHTML = list.length ? list.map(row).join('') : '<p class="col-span-full py-2 text-sm text-slate-500">ကိုယ်ပိုင်အသံ မရှိသေးပါ</p>';
+  $('#picked').textContent = voiceById(selected).name;
   renderStoryMap();
+  paintPlay();
 }
 
 const LINE = /^\s*([^:：\[\]\n]{1,30}?)\s*[:：]\s*(.*)$/;
@@ -243,9 +262,20 @@ async function guarded(fn) {
 }
 
 const generate = () => guarded(async () => {
+  stopPreview();
   audio.pause();
   if ($('#autoplay').checked) openLive();
-  const res = await synthesize(buildSegments(), Number($('#speed').value), $('#autoplay').checked);
+  const info = $('#gen-info'), t0 = performance.now();
+  const lap = () => ((performance.now() - t0) / 1000).toFixed(1);
+  info.classList.remove('hidden');
+  const tick = setInterval(() => { info.textContent = `⏱ ${lap()} s`; }, 200);
+  let res;
+  try { res = await synthesize(buildSegments(), Number($('#speed').value), $('#autoplay').checked); }
+  catch (e) { info.classList.add('hidden'); throw e; }
+  finally { clearInterval(tick); }
+  const took = lap();
+  info.textContent = `✓ ${took} s`;
+  $('#took').textContent = `⏱ ထုတ်ချိန် ${took} s`;
   wavBlob = res.blob;
   peaks = res.peaks;
   URL.revokeObjectURL(audio.src);
@@ -256,14 +286,83 @@ const generate = () => guarded(async () => {
   audio.dataset.seconds = res.seconds;
 });
 
-const preview = (id) => guarded(async () => {
+let samples = null;
+async function getSamples() {
+  if (samples) return samples;
+  try {
+    const r = await fetch('samples.json');
+    samples = r.ok ? await r.json() : {};
+  } catch { samples = {}; }
+  return samples;
+}
+
+let playing = null; // { id, audio, loading }
+function paintPlay() {
+  document.querySelectorAll('[data-preview]').forEach((b) => {
+    const on = playing?.id === b.dataset.preview;
+    b.textContent = on ? '⏹' : '▶';
+    b.classList.toggle('pbtn-on', on);
+    b.setAttribute('aria-label', on ? 'ရပ်မည်' : 'နမူနာ နားထောင်မည်');
+  });
+}
+function stopPreview() {
+  if (!playing) return;
+  playing.audio?.pause();
+  if (playing.loading) worker.postMessage({ type: 'cancel' });
+  playing = null;
+  paintPlay();
+}
+
+async function togglePreview(id) {
+  if (playing?.id === id) return stopPreview();
+  stopPreview();
+  audio.pause();
+  stopLive();
   const v = voiceById(id);
-  const res = await synthesize([{ text: PREVIEW[v.engine], voice: v }], 1);
-  const url = URL.createObjectURL(res.blob);
-  const a = new Audio(url);
-  a.onended = () => URL.revokeObjectURL(url);
-  await a.play().catch(() => toast('Preview ကို ထပ်နှိပ်ပါ'));
-});
+  const me = (playing = { id });
+  paintPlay();
+  let url;
+  const ready = (await getSamples())[id];
+  if (playing !== me) return;
+  if (ready) url = 'data:audio/wav;base64,' + ready;
+  else {
+    // No pre-rendered sample for this voice: render it with the model (downloads it once).
+    toast('နမူနာဖိုင် မရှိသေးပါ — model ဖြင့် ထုတ်နေသည်');
+    me.loading = true;
+    await guarded(async () => {
+      const res = await synthesize([{ text: PREVIEW[v.engine], voice: v }], 1);
+      if (playing === me) url = URL.createObjectURL(res.blob);
+    });
+    me.loading = false;
+  }
+  if (playing !== me) return;
+  if (!url) return stopPreview();
+  me.audio = new Audio(url);
+  me.audio.onended = me.audio.onerror = () => { if (playing === me) stopPreview(); };
+  me.audio.play().catch(() => stopPreview());
+}
+
+/* Site owner: render every sample once and download samples.json to deploy beside index.html. */
+async function makeSamples() {
+  if (!confirm('Nara မြန်မာအသံ ၄ မျိုးနှင့် Kokoro ကို ဒေါင်းပြီး နမူနာအားလုံး ထုတ်ပါမည် (model ~900 MB၊ တစ်ကြိမ်သာ)။ ဆက်မလား?')) return;
+  await guarded(async () => {
+    const list = voices().filter((v) => v.group !== 'custom')
+      .sort((a, b) => (a.engine + a.key).localeCompare(b.engine + b.key)); // one model load per base voice
+    const out = {};
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      const res = await call('tts', { segments: [{ text: PREVIEW[v.engine], voice: v }], speed: 1, dictionary: [] });
+      let bin = '';
+      const bytes = new Uint8Array(res.wav);
+      for (let k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(k, k + 0x8000));
+      out[v.id] = btoa(bin);
+      setBar('tts', (100 * (i + 1)) / list.length, `နမူနာ ထုတ်နေသည် ${i + 1}/${list.length}`);
+    }
+    samples = out;
+    download(new Blob([JSON.stringify(out)], { type: 'application/json' }), 'samples.json');
+    toast('samples.json ကို index.html နှင့် တစ်နေရာတည်း တင်ပါ');
+  });
+}
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -284,7 +383,7 @@ audio.ontimeupdate = () => {
   $('#time').textContent = `${clock(audio.currentTime)} / ${clock(Number(audio.dataset.seconds) || 0)}`;
   drawWave();
 };
-audio.onplay = () => { stopLive(); $('#play').textContent = '⏸'; };
+audio.onplay = () => { stopLive(); stopPreview(); $('#play').textContent = '⏸'; };
 audio.onpause = audio.onended = () => { $('#play').textContent = '▶'; };
 
 async function share() {
@@ -518,9 +617,10 @@ async function init() {
   $('#voices').onclick = async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    const { select, preview: pv, delete: del } = b.dataset;
+    const { select, preview: pv, delete: del, vtab } = b.dataset;
+    if (vtab) { voiceTab = vtab; store.set('vtab', vtab); renderVoices(); }
     if (select) { selected = select; store.set('voice', select); renderVoices(); }
-    if (pv) preview(pv);
+    if (pv) togglePreview(pv);
     if (del) {
       await idb('readwrite', (s) => s.delete(del)).catch(() => {});
       custom = custom.filter((v) => v.id !== del);
@@ -576,6 +676,7 @@ async function init() {
   $('#save-txt').onclick = () => download(new Blob([$('#transcript').value], { type: 'text/plain;charset=utf-8' }), 'transcript.txt');
 
   $('#clear-storage').onclick = clearStorage;
+  $('#make-samples').onclick = makeSamples;
   window.addEventListener('resize', drawWave);
 
   onTextChange();
