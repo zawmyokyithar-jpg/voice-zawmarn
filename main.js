@@ -169,14 +169,95 @@ function download(blob, name) {
 
 const GROUPS = [['kids', 'ကလေး နဲ့ ကာတွန်း'], ['f', 'အမျိုးသမီး'], ['m', 'အမျိုးသား'], ['en', 'English'], ['custom', 'ကိုယ်ပိုင်အသံ']];
 
+/* Which voices are on this device? Nara voices are 3 cached files each; Kokoro is one model. */
+const modelKey = (v) => (v.engine === 'kokoro' ? 'kokoro' : v.files ? null : (v.base || v.key));
+const have = new Set();
+let dlBusy = null;
+
+function stateBtn(v) {
+  const key = modelKey(v);
+  if (!key || have.has(key)) return '<span class="dl-ok" title="ဒေါင်းပြီး — offline သုံးနိုင်">✓</span>';
+  if (key === dlBusy) return '<span class="dl-wait" title="ဒေါင်းနေသည်">⏳</span>';
+  return `<button data-download="${esc(key)}" class="dl" aria-label="${esc(v.name)} ကို ဒေါင်းလုပ်လုပ်မည်" title="ဒေါင်းလုပ်လုပ်မည်">⬇</button>`;
+}
+
+async function refreshHave() {
+  have.clear();
+  try {
+    const urls = (await (await caches.open('zmv-models-v1')).keys()).map((r) => r.url);
+    for (const b of ['shoon', 'thazin', 'ko-banyar', 'htet-myat']) {
+      if (['encoder.onnx', 'decoder.onnx', 'voice.json'].every((f) => urls.some((u) => u.endsWith(`/onnx/${b}/${f}`)))) have.add(b);
+    }
+    if (await caches.has('transformers-cache')) {
+      const k = (await (await caches.open('transformers-cache')).keys()).map((r) => r.url);
+      if (k.some((u) => /onnx\/model[^/]*\.onnx/.test(u))) have.add('kokoro');
+    }
+  } catch { /* Cache API unavailable: every voice shows as not downloaded */ }
+  renderVoices();
+}
+
+async function downloadVoice(key) {
+  if (busy) return toast('လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည်');
+  dlBusy = key;
+  renderVoices();
+  await guarded(async () => { await call('prefetch', { model: key }); });
+  dlBusy = null;
+  await refreshHave();
+  if (have.has(key)) {
+    navigator.storage?.persist?.(); // ask the browser to keep the files
+    updateStorage();
+    toast('ဒေါင်းပြီးပါပြီ ✓ — နောက်တစ်ခါ ပြန်ဒေါင်းစရာမလိုပါ');
+    warmSamples();
+  }
+}
+
+/* Samples rendered on this device are kept, so previews work offline and without samples.json. */
+function sidb(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('zmv-samples', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('s', { keyPath: 'id' });
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('s', mode);
+      const req = fn(tx.objectStore('s'));
+      tx.oncomplete = () => { open.result.close(); resolve(req.result); };
+      tx.onerror = () => { open.result.close(); reject(tx.error); };
+    };
+  });
+}
+const saveSample = (id, blob) => sidb('readwrite', (s) => s.put({ id, blob })).catch(() => {});
+const loadSample = (id) => sidb('readonly', (s) => s.get(id)).catch(() => undefined);
+const hasSample = async (id) => !!((await getSamples())[id] || (await loadSample(id)));
+
+async function sampleUrl(id) {
+  const shipped = (await getSamples())[id];
+  if (shipped) return 'data:audio/wav;base64,' + shipped;
+  const rec = await loadSample(id);
+  return rec ? URL.createObjectURL(rec.blob) : null;
+}
+
+let warming = false;
+async function warmSamples() {
+  if (warming) return;
+  warming = true;
+  try {
+    for (const v of voices()) {
+      const key = modelKey(v);
+      if (v.group === 'custom' || !have.has(key) || await hasSample(v.id)) continue;
+      const res = await call('tts', { segments: [{ text: PREVIEW[v.engine], voice: v }], speed: 1, dictionary: [] });
+      await saveSample(v.id, new Blob([res.wav], { type: 'audio/wav' }));
+    }
+  } catch { /* best effort */ } finally { warming = false; }
+}
+
 function renderVoices() {
   const card = (v) => `
     <div class="vcard ${v.id === selected ? 'vcard-on' : ''}">
       <button data-select="${esc(v.id)}" aria-pressed="${v.id === selected}" aria-label="${esc(v.name)} — ရွေးပြီး နားထောင်မည်" class="vsel">
         <span data-preview="${esc(v.id)}" class="pbtn" aria-hidden="true">▶</span>
         <span class="min-w-0 flex-1"><span class="vname">${esc(v.name)}</span><span class="vnote">${esc(v.note)}</span></span>
-        ${v.id === selected ? '<span class="tick">✓</span>' : ''}
       </button>
+      ${stateBtn(v)}
       ${v.group === 'custom' ? `<button data-delete="${esc(v.id)}" class="px-1 text-red-300" aria-label="ဖျက်မည်">🗑</button>` : ''}
     </div>`;
   $('#voice-list').innerHTML = GROUPS.map(([g, label]) => {
@@ -281,6 +362,7 @@ const generate = () => guarded(async () => {
   drawWave();
   $('#time').textContent = `0:00 / ${clock(res.seconds)}`;
   audio.dataset.seconds = res.seconds;
+  refreshHave().then(warmSamples);
 });
 
 let samples = null;
@@ -319,15 +401,19 @@ async function togglePreview(id) {
   const me = (playing = { id });
   paintPlay();
   let url;
-  const ready = (await getSamples())[id];
+  url = await sampleUrl(id);
   if (playing !== me) return;
-  if (ready) url = 'data:audio/wav;base64,' + ready;
-  else {
-    // No pre-rendered sample for this voice: render it with the model (downloads it once).
-    toast('နမူနာဖိုင် မရှိသေးပါ — model ဖြင့် ထုတ်နေသည်');
+  if (!url) {
+    const key = modelKey(v);
+    // Tapping a voice must never start a 181 MB download by itself.
+    if (key && !have.has(key)) {
+      toast('နမူနာ မရှိသေးပါ — ⬇ ကို တစ်ကြိမ်နှိပ်ပြီး voice ကို ဒေါင်းလုပ်လုပ်ပါ');
+      return stopPreview();
+    }
     me.loading = true;
     await guarded(async () => {
       const res = await synthesize([{ text: PREVIEW[v.engine], voice: v }], 1);
+      saveSample(id, res.blob);
       if (playing === me) url = URL.createObjectURL(res.blob);
     });
     me.loading = false;
@@ -557,7 +643,10 @@ function updateCores() {
 
 async function updateStorage() {
   const est = await navigator.storage?.estimate?.();
-  if (est) $('#storage-used').textContent = `အသုံးပြုထား: ${(est.usage / 1048576).toFixed(0)} MB`;
+  if (est) {
+    const kept = await navigator.storage.persisted?.();
+    $('#storage-used').textContent = `အသုံးပြုထား: ${(est.usage / 1048576).toFixed(0)} MB${kept === undefined ? '' : kept ? ' · အမြဲသိမ်းမည် ✓' : ' · browser က ရှင်းထုတ်နိုင်သည်'}`;
+  }
 }
 
 async function clearStorage() {
@@ -568,6 +657,7 @@ async function clearStorage() {
   const keys = await caches.keys();
   await Promise.all(keys.filter((k) => /^zmv-models|transformers-cache|kokoro-voices/.test(k)).map((k) => caches.delete(k)));
   startWorker();
+  await refreshHave();
   await updateStorage();
   toast('ရှင်းပြီးပါပြီ (ကိုယ်ပိုင်အသံ profile များ ကျန်ပါသည်)');
 }
@@ -614,8 +704,9 @@ async function init() {
   $('#voices').onclick = async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    const { select, delete: del } = b.dataset;
-    if (select) { selected = select; store.set('voice', select); renderVoices(); stopPreview(); togglePreview(select); }
+    const { select, delete: del, download: dlKey } = b.dataset;
+    if (dlKey) return downloadVoice(dlKey);
+    if (select) { selected = select; store.set('voice', select); renderVoices(); togglePreview(select); }
     if (del) {
       await idb('readwrite', (s) => s.delete(del)).catch(() => {});
       custom = custom.filter((v) => v.id !== del);
@@ -681,6 +772,8 @@ async function init() {
   renderVoices();
   navigator.storage?.persist?.();
   updateStorage();
+  getSamples();
+  refreshHave();
   setInterval(updateStorage, 15000);
   if ('serviceWorker' in navigator) {
     // sw.js adds the headers that allow multi-threading; they apply after one reload.
