@@ -1,5 +1,5 @@
 /* Caches the app shell and CDN libraries so the page opens offline. Models are cached by worker.js. */
-const SHELL = 'zmv-shell-v2';
+const SHELL = 'zmv-shell-v3';
 const FILES = ['./', 'index.html', 'main.js', 'worker.js'];
 const CDN = ['cdn.tailwindcss.com', 'cdn.jsdelivr.net'];
 
@@ -16,6 +16,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => e.waitUntil((async () => {
   await caches.delete('zmv-shell-v1');
+  await caches.delete('zmv-shell-v2');
   await self.clients.claim();
 })()));
 
@@ -37,7 +38,8 @@ self.addEventListener('fetch', (e) => {
     const hit = await cache.match(e.request);
     if (hit && !local) return hit; // CDN files: cache first
     try {
-      const res = await fetch(e.request); // own files: network first, so updates arrive
+      // own files: network first, and revalidate so the browser's HTTP cache cannot serve an old worker.js/main.js
+      const res = await (local && e.request.mode !== 'navigate' ? fetch(e.request, { cache: 'no-cache' }) : fetch(e.request));
       if (res.ok || res.type === 'opaque') cache.put(e.request, res.clone());
       return local ? isolate(res) : res;
     } catch (err) {
