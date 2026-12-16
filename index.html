@@ -129,6 +129,30 @@
             <p class="text-[11px] leading-snug text-zinc-400">Voice pack = encoder.onnx, decoder.onnx, voice.json။ နမူနာအသံသည် အနိမ့်အမြင့်ကိုသာ တူအောင်ချိန်ပြီး အသံကို clone မလုပ်ပါ။</p>
           </div>
         </details>
+        <details id="clone-box" class="mt-3 rounded-xl border border-dashed border-red-500/40 p-2.5 text-sm">
+          <summary class="cursor-pointer text-zinc-200">🎙 အသံဖမ်း / တင်၍ ကိုယ်ပိုင်အသံ ဖန်တီးမည်</summary>
+          <div class="mt-2 space-y-2">
+            <p class="text-[11px] leading-snug text-zinc-400">Browser ထဲမှာ အသံကို တိုက်ရိုက် clone မလုပ်နိုင်ပါ။ ဒီနေရာက (၁) အသံကို ဖမ်း/တင်ပြီး စာသားနဲ့တွဲကာ <b>training dataset (ZIP)</b> ထုတ်ပေးပါတယ် (၂) နိမ့်မြင့်ကိုတူအောင်ချိန်ထားတဲ့ <b>pitch profile</b> ဖန်တီးပေးပါတယ်။ Training ကို GPU ပေါ်မှာ သီးခြားလုပ်ရပါမယ်။</p>
+            <label class="flex items-start gap-2 text-xs"><input id="clone-own" type="checkbox" class="mt-1 h-4 w-4 accent-red-500"> ကျွန်ုပ်၏ ကိုယ်ပိုင်အသံ (သို့) ပိုင်ရှင်ခွင့်ပြုထားသော အသံ ဖြစ်ကြောင်း အတည်ပြုသည်</label>
+            <textarea id="clone-script" rows="3" class="w-full rounded-lg bg-zinc-800 p-2 text-sm" placeholder="ဖတ်စရာ စာကြောင်းများ — တစ်ကြောင်းလျှင် စာကြောင်းတစ်ခု (မထည့်လည်းရ)" aria-label="ဖတ်စရာ စာကြောင်းများ"></textarea>
+            <p id="clone-prompt" class="hidden rounded-lg bg-zinc-900 p-2 text-sm text-amber-300"></p>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button id="clone-rec" class="btn">🎤 ဖမ်းမည်</button>
+              <button id="clone-stop" class="btn" disabled>⏹ ရပ်မည်</button>
+              <label class="chip">📁 အသံဖိုင်တင်မည်<input id="clone-file" type="file" multiple accept="audio/*,.m4a,.mp3,.wav" class="sr-only"></label>
+            </div>
+            <div class="h-1.5 overflow-hidden rounded-full bg-zinc-800"><div id="clone-level" class="h-full w-0 bg-red-400"></div></div>
+            <p id="clone-total" class="text-xs text-zinc-400"></p>
+            <ul id="clone-list" class="space-y-2"></ul>
+            <div class="flex flex-wrap gap-1.5">
+              <button id="clone-transcribe" class="btn">✨ စာသား အလိုအလျောက်ထုတ်မည်</button>
+              <button id="clone-profile" class="btn">🎚 Pitch profile ဖန်တီးမည်</button>
+              <button id="clone-zip" class="btn">📦 Training dataset (ZIP)</button>
+              <button id="clone-clear" class="btn">🗑 အားလုံးဖျက်မည်</button>
+            </div>
+            <p class="text-[11px] leading-snug text-zinc-500">အကြံပြုချက်: တိတ်ဆိတ်သောနေရာ၊ microphone နဲ့ အကွာအဝေး တူအောင်ထား၊ စာကြောင်းတစ်ခုချင်း ၃–၁၂ စက္ကန့်။ ၁၂ စက္ကန့်ကျော် ဖိုင်ကို တိတ်ဆိတ်ချိန်မှာ အလိုအလျောက် ခွဲပေးပါတယ်။ အလိုအလျောက်ထုတ်တဲ့ စာသားကို မဖြစ်မနေ ပြန်စစ်ပါ။</p>
+          </div>
+        </details>
         <p class="mt-2 text-[11px] text-amber-400/90"><b class="text-green-400">✓</b> ဒေါင်းပြီး (offline သုံးနိုင်) · <b>⬇</b> မဒေါင်းရသေး — နှိပ်ရင် model (~181 MB) တစ်ကြိမ်ဒေါင်းပါမယ်။</p>
       </section>
 

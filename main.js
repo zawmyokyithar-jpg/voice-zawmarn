@@ -35,7 +35,7 @@ const BUILTIN = [
   kk('am_michael', 'Michael', '🎙️', 'English · male'),
 ];
 const PREVIEW = {
-  nara: 'မြန်မာစကားကို မြန်မာလိုပီသစွာပြောပေးမယ့် အသံသို့ အခမဲ့ကူးပြောင်းပေးမှာ ဖြစ်ပါတယ်။',
+  nara: 'မြန်မာစကားကို မြန်မာလိုပီသစွာ အခမဲ့ကူးပြောင်းပေးမှာ ဖြစ်ပါတယ်။',
   kokoro: 'Hello, this is a preview of my voice.',
 };
 
@@ -240,6 +240,9 @@ function sidb(mode, fn) {
     };
   });
 }
+/* Samples are keyed by voice + preview text, so changing PREVIEW never plays an old recording. */
+const textHash = (t) => [...t].reduce((h, c) => (Math.imul(h, 31) + c.codePointAt(0)) >>> 0, 7).toString(36);
+const sampleKey = (v) => `${v.id}:${textHash(PREVIEW[v.engine])}`;
 const saveSample = (id, blob) => sidb('readwrite', (s) => s.put({ id, blob })).catch(() => {});
 const loadSample = (id) => sidb('readonly', (s) => s.get(id)).catch(() => undefined);
 const hasSample = async (id) => !!((await getSamples())[id] || (await loadSample(id)));
@@ -258,9 +261,9 @@ async function warmSamples() {
   try {
     for (const v of voices()) {
       const key = modelKey(v);
-      if (v.group === 'custom' || !have.has(key) || await hasSample(v.id)) continue;
+      if (v.group === 'custom' || !have.has(key) || await hasSample(sampleKey(v))) continue;
       const res = await call('tts', { segments: [{ text: PREVIEW[v.engine], voice: v }], speed: 1, dictionary: [] });
-      await saveSample(v.id, new Blob([res.wav], { type: 'audio/wav' }));
+      await saveSample(sampleKey(v), new Blob([res.wav], { type: 'audio/wav' }));
     }
   } catch { /* best effort */ } finally { warming = false; }
 }
@@ -431,7 +434,7 @@ async function togglePreview(id) {
   const me = (playing = { id });
   paintPlay();
   let url;
-  url = await sampleUrl(id);
+  url = await sampleUrl(sampleKey(v));
   if (playing !== me) return;
   if (!url) {
     const key = modelKey(v);
@@ -443,7 +446,7 @@ async function togglePreview(id) {
     me.loading = true;
     await guarded(async () => {
       const res = await synthesize([{ text: PREVIEW[v.engine], voice: v }], 1);
-      saveSample(id, res.blob);
+      saveSample(sampleKey(v), res.blob);
       if (playing === me) url = URL.createObjectURL(res.blob);
     });
     me.loading = false;
@@ -468,7 +471,7 @@ async function makeSamples() {
       let bin = '';
       const bytes = new Uint8Array(res.wav);
       for (let k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(k, k + 0x8000));
-      out[v.id] = btoa(bin);
+      out[sampleKey(v)] = btoa(bin);
       setBar('tts', (100 * (i + 1)) / list.length, `နမူနာ ထုတ်နေသည် ${i + 1}/${list.length}`);
     }
     samples = out;
@@ -526,21 +529,26 @@ async function addPack(fileList) {
   await saveCustom({ id, name, icon: '🧬', group: 'custom', engine: 'nara', semitones: 0, ...profile });
 }
 
+/** Build a pitch-matched profile (a base Nara voice shifted to the reference pitch) from 16 kHz samples. */
+async function profileFromSamples(samples, name) {
+  const { pitch } = await call('analyze', { samples, rate: 16000 });
+  if (!pitch) return toast('အသံ pitch ကို ဖမ်းမရပါ — ရှင်းလင်းသော အသံ ၅ စက္ကန့်ခန့် သုံးပါ');
+  const male = pitch < 165;
+  const base = male ? 'ko-banyar' : 'thazin';
+  // Assumed typical pitch of the base voices; adjust with care.
+  const semitones = Math.max(-5, Math.min(5, Math.round(12 * Math.log2(pitch / (male ? 120 : 210)))));
+  const id = 'c' + Date.now();
+  await saveCustom({
+    id, name, icon: '🎚️', group: 'custom',
+    engine: 'nara', key: base, base, semitones, note: `Pitch match ${Math.round(pitch)} Hz (clone မဟုတ်ပါ)`,
+  });
+}
+
 async function addReference(file) {
   if (!file) return;
   try {
     const samples = await decodeTo16k(file);
-    const { pitch } = await call('analyze', { samples, rate: 16000 });
-    if (!pitch) return toast('အသံ pitch ကို ဖမ်းမရပါ — ရှင်းလင်းသော အသံ ၅ စက္ကန့်ခန့် သုံးပါ');
-    const male = pitch < 165;
-    const base = male ? 'ko-banyar' : 'thazin';
-    // Assumed typical pitch of the base voices; adjust with care.
-    const semitones = Math.max(-5, Math.min(5, Math.round(12 * Math.log2(pitch / (male ? 120 : 210)))));
-    const id = 'c' + Date.now();
-    await saveCustom({
-      id, name: $('#custom-name').value.trim() || file.name.replace(/\.\w+$/, ''), icon: '🎚️', group: 'custom',
-      engine: 'nara', key: base, base, semitones, note: `Pitch match ${Math.round(pitch)} Hz (clone မဟုတ်ပါ)`,
-    });
+    await profileFromSamples(samples, $('#custom-name').value.trim() || file.name.replace(/\.\w+$/, ''));
   } catch (e) { toast('⚠ ' + e.message); }
 }
 
@@ -692,6 +700,343 @@ async function clearStorage() {
   toast('ရှင်းပြီးပါပြီ (ကိုယ်ပိုင်အသံ profile များ ကျန်ပါသည်)');
 }
 
+/* ───────────── Voice clone studio: record / upload → training dataset + pitch profile ─────────────
+ * A browser cannot train a voice. This collects clean clips with transcripts, exports them as a
+ * Piper-style dataset (wav/ + metadata.csv, 22.05 kHz mono) and can build a pitch-matched profile.
+ */
+
+const CLONE_RATE = 22050;
+function cdb(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('zmv-clips', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('c', { keyPath: 'id' });
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('c', mode);
+      const req = fn(tx.objectStore('c'));
+      tx.oncomplete = () => { open.result.close(); resolve(req.result); };
+      tx.onerror = () => { open.result.close(); reject(tx.error); };
+    };
+  });
+}
+
+let clips = []; // { id, at, n, blob (22.05 kHz mono WAV), seconds, text, line }
+let clipUrls = [];
+let clipSeq = 0;
+
+const ownConfirmed = () => $('#clone-own').checked ||
+  (toast('ကိုယ်ပိုင်အသံ ဖြစ်ကြောင်း အတည်ပြုရန် အကွက်ကို အမှန်ခြစ်ပါ'), false);
+const scriptLines = () => $('#clone-script').value.split('\n').map((l) => l.trim()).filter(Boolean);
+const nextLine = () => clips.reduce((m, c) => (c.line !== undefined ? Math.max(m, c.line + 1) : m), 0);
+
+function pcmToWav(samples, rate) {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+async function decodeToRate(blob, rate) {
+  const ctx = new AudioContext();
+  try {
+    const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const off = new OfflineAudioContext(1, Math.ceil(buf.duration * rate), rate);
+    const src = off.createBufferSource();
+    src.buffer = buf;
+    src.connect(off.destination);
+    src.start();
+    return (await off.startRendering()).getChannelData(0);
+  } catch {
+    throw new Error('အသံဖိုင်ကို ဖွင့်မရပါ');
+  } finally { ctx.close(); }
+}
+
+/** Cut long audio into clips of at most `maxSec`, at the middle of a pause where possible. */
+function splitClips(x, rate, maxSec = 12) {
+  if (x.length <= rate * maxSec) return x.length >= rate * 0.5 ? [x] : [];
+  const frame = Math.round(rate * 0.02);
+  const rms = [];
+  for (let i = 0; i + frame <= x.length; i += frame) {
+    let e = 0;
+    for (let k = 0; k < frame; k++) e += x[i + k] ** 2;
+    rms.push(Math.sqrt(e / frame));
+  }
+  const sorted = [...rms].sort((a, b) => a - b);
+  const thr = Math.min(0.02, Math.max(0.004, sorted[Math.floor(sorted.length * 0.05)] * 3)); // just above the noise floor
+  const cuts = [];
+  let run = 0;
+  for (let f = 0; f < rms.length; f++) {
+    if (rms[f] < thr) run++;
+    else { if (run >= 12) cuts.push(Math.round((f - run / 2) * frame)); run = 0; }
+  }
+  const out = [];
+  let start = 0;
+  while (x.length - start > rate * maxSec) {
+    const lo = start + rate * 2, hi = start + rate * maxSec;
+    let cut = hi;
+    for (const c of cuts) if (c >= lo && c <= hi) cut = c;
+    out.push(x.subarray(start, cut));
+    start = cut;
+  }
+  out.push(x.subarray(start));
+  return out.filter((c) => c.length >= rate * 0.5);
+}
+
+function updatePrompt() {
+  const lines = scriptLines(), p = $('#clone-prompt'), i = nextLine();
+  p.classList.toggle('hidden', !lines.length);
+  p.textContent = i < lines.length
+    ? `ယခုဖတ်ရန် (${i + 1}/${lines.length}): ${lines[i]}`
+    : `ဖတ်စရာ စာကြောင်း ${lines.length} ကြောင်း ပြီးပါပြီ ✓`;
+}
+
+function renderClips() {
+  clipUrls.forEach((u) => URL.revokeObjectURL(u));
+  clipUrls = [];
+  const total = clips.reduce((n, c) => n + c.seconds, 0);
+  $('#clone-total').textContent = clips.length
+    ? `အသံ ${clips.length} ခု · စုစုပေါင်း ${clock(total)} · စာသားပါပြီး ${clips.filter((c) => c.text.trim()).length} ခု`
+    : 'အသံ မရှိသေးပါ';
+  $('#clone-list').innerHTML = clips.map((c, i) => {
+    const url = URL.createObjectURL(c.blob);
+    clipUrls.push(url);
+    return `<li class="rounded-lg bg-zinc-900 p-2">
+      <div class="flex items-center gap-2">
+        <span class="flex-none text-xs text-zinc-400">#${i + 1} · ${c.seconds.toFixed(1)}s</span>
+        <audio controls preload="none" src="${url}" class="h-8 min-w-0 flex-1"></audio>
+        <button data-clip-del="${esc(c.id)}" class="px-1 text-rose-300" aria-label="ဖျက်မည်">✕</button>
+      </div>
+      <input data-clip-text="${esc(c.id)}" value="${esc(c.text)}" class="mt-1.5 w-full rounded-lg bg-zinc-800 p-1.5 text-sm" placeholder="ဤအသံ၏ စာသား (ပြောတဲ့အတိုင်း မှန်မှန်ရေးပါ)" aria-label="စာသား">
+    </li>`;
+  }).join('');
+  updatePrompt();
+}
+
+const saveClip = (c) => cdb('readwrite', (s) => s.put(c)).catch(() => toast('Clip ကို သိမ်းမရပါ — ဤတစ်ကြိမ်သာ သုံးနိုင်ပါမည်'));
+
+async function addClips(blob, fromRec) {
+  try {
+    const pcm = await decodeToRate(blob, CLONE_RATE);
+    const parts = splitClips(pcm, CLONE_RATE);
+    if (!parts.length) return toast('အသံတိုလွန်းသည် (၀.၅ စက္ကန့်အောက်)');
+    const lines = scriptLines();
+    for (const seg of parts) {
+      const line = fromRec && parts.length === 1 && nextLine() < lines.length ? nextLine() : undefined;
+      const clip = {
+        id: 'k' + Date.now() + Math.random().toString(36).slice(2, 6), at: Date.now(), n: clipSeq++,
+        blob: pcmToWav(seg, CLONE_RATE), seconds: seg.length / CLONE_RATE,
+        text: line !== undefined ? lines[line] : '', line,
+      };
+      clips.push(clip);
+      await saveClip(clip);
+    }
+    renderClips();
+  } catch (e) { toast('⚠ ' + e.message); }
+}
+
+/* Recording: raw microphone (no echo cancel / noise suppression) gives better training data. */
+let cloneRec = null;
+async function startCloneRec() {
+  if (cloneRec || !ownConfirmed()) return;
+  $('#clone-rec').disabled = true;
+  let stream, ctx;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    ctx = new AudioContext();
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
+    await ctx.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    const node = new AudioWorkletNode(ctx, 'tap');
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    ctx.createMediaStreamSource(stream).connect(node);
+    node.connect(mute).connect(ctx.destination); // keeps the node running; nothing is played
+    const state = { stream, ctx, node, parts: [], length: 0 };
+    node.port.onmessage = ({ data }) => {
+      state.parts.push(data);
+      state.length += data.length;
+      let e = 0;
+      for (const x of data) e += x * x;
+      $('#clone-level').style.width = Math.min(100, Math.sqrt(e / data.length) * 600) + '%';
+      if (state.length > ctx.sampleRate * 60) stopCloneRec(); // one clip is at most a minute
+    };
+    cloneRec = state;
+    $('#clone-rec').textContent = '🔴 ဖမ်းနေသည်…';
+    $('#clone-stop').disabled = false;
+  } catch (e) {
+    stream?.getTracks().forEach((t) => t.stop());
+    ctx?.close();
+    $('#clone-rec').disabled = false;
+    toast('⚠ Microphone ဖွင့်မရပါ: ' + e.message);
+  }
+}
+
+async function stopCloneRec() {
+  const r = cloneRec;
+  if (!r) return;
+  cloneRec = null;
+  r.node.port.onmessage = null;
+  r.stream.getTracks().forEach((t) => t.stop());
+  const rate = r.ctx.sampleRate;
+  r.ctx.close();
+  $('#clone-level').style.width = '0';
+  $('#clone-rec').textContent = '🎤 ဖမ်းမည်';
+  $('#clone-rec').disabled = false;
+  $('#clone-stop').disabled = true;
+  const pcm = new Float32Array(r.length);
+  let o = 0;
+  for (const p of r.parts) { pcm.set(p, o); o += p.length; }
+  await addClips(pcmToWav(pcm, rate), true);
+}
+
+const transcribeClips = () => guarded(async () => {
+  const todo = clips.filter((c) => !c.text.trim());
+  if (!todo.length) return toast('စာသား မရှိသေးသော အသံ မရှိပါ');
+  try {
+    for (let i = 0; i < todo.length; i++) {
+      const c = todo[i];
+      const { text } = await call('stt', { samples: await decodeTo16k(c.blob) });
+      c.text = text || '';
+      await saveClip(c);
+      setBar('tts', (100 * (i + 1)) / todo.length, `စာသား ထုတ်နေသည် ${i + 1}/${todo.length}`);
+    }
+    toast('စာသားများကို နားထောင်ပြီး မှားနေသည်များ ပြင်ပါ');
+  } finally { renderClips(); }
+});
+
+async function cloneProfile() {
+  if (!ownConfirmed()) return;
+  if (!clips.length) return toast('အသံ အရင်ဖမ်း (သို့) တင်ပါ');
+  try {
+    const parts = [];
+    let n = 0;
+    for (const c of clips) {
+      if (n > 16000 * 40) break;
+      const s = await decodeTo16k(c.blob);
+      parts.push(s);
+      n += s.length;
+    }
+    const all = new Float32Array(n);
+    let o = 0;
+    for (const p of parts) { all.set(p, o); o += p.length; }
+    await profileFromSamples(all, $('#custom-name').value.trim() || 'ကျွန်ုပ်အသံ');
+  } catch (e) { toast('⚠ ' + e.message); }
+}
+
+/* Minimal ZIP writer (stored, no compression) so the dataset downloads as one file. */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(b) {
+  let c = 0xffffffff;
+  for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 255] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function makeZip(files) {
+  const enc = new TextEncoder();
+  const parts = [], central = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true);
+    h.setUint16(12, 33, true); h.setUint32(14, crc, true); h.setUint32(18, size, true);
+    h.setUint32(22, size, true); h.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(h.buffer), name, f.data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+    c.setUint16(14, 33, true); c.setUint32(16, crc, true); c.setUint32(20, size, true);
+    c.setUint32(24, size, true); c.setUint16(28, name.length, true); c.setUint32(42, offset, true);
+    central.push(new Uint8Array(c.buffer), name);
+    offset += 30 + name.length + size;
+  }
+  const cdSize = central.reduce((n, p) => n + p.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+  e.setUint32(12, cdSize, true); e.setUint32(16, offset, true);
+  return [...parts, ...central, new Uint8Array(e.buffer)];
+}
+
+const DATASET_README = `Zaw Marn Voice - training dataset
+wav/NNNN.wav   22050 Hz, mono, 16-bit
+metadata.csv   id|text   (no header; id = wav file name without .wav)
+This is the standard Piper/LJSpeech layout. Check every line of text against the audio before training.
+`;
+
+async function exportDataset() {
+  if (!ownConfirmed()) return;
+  const ready = clips.filter((c) => c.text.trim());
+  if (!ready.length) return toast('စာသားပါသော အသံ မရှိပါ — စာသား ရိုက်ထည့်ပါ (သို့) ✨ အလိုအလျောက်ထုတ်ပါ');
+  const enc = new TextEncoder();
+  const files = [], rows = [];
+  for (let i = 0; i < ready.length; i++) {
+    const id = String(i + 1).padStart(4, '0');
+    files.push({ name: `wav/${id}.wav`, data: new Uint8Array(await ready[i].blob.arrayBuffer()) });
+    rows.push(`${id}|${ready[i].text.replace(/[\u200b\ufeff]/g, '').replace(/[|\r\n]+/g, ' ').normalize('NFC').trim()}`);
+  }
+  files.push({ name: 'metadata.csv', data: enc.encode(rows.join('\n') + '\n') });
+  files.push({ name: 'README.txt', data: enc.encode(DATASET_README) });
+  download(new Blob(makeZip(files), { type: 'application/zip' }), `zmv-voice-dataset-${Date.now()}.zip`);
+  const skipped = clips.length - ready.length;
+  toast(`Dataset ZIP ထုတ်ပြီး (${ready.length} ခု)${skipped ? ` · စာသားမပါလို့ ${skipped} ခု ကျော်ထားသည်` : ''}`);
+}
+
+function initClone() {
+  $('#clone-script').value = store.get('cloneScript', '');
+  $('#clone-script').oninput = () => { store.set('cloneScript', $('#clone-script').value); updatePrompt(); };
+  $('#clone-rec').onclick = startCloneRec;
+  $('#clone-stop').onclick = stopCloneRec;
+  $('#clone-file').onchange = async (e) => {
+    const list = [...e.target.files];
+    e.target.value = '';
+    if (!ownConfirmed()) return;
+    for (const f of list) await addClips(f, false);
+  };
+  $('#clone-list').onclick = async (e) => {
+    const id = e.target.closest('[data-clip-del]')?.dataset.clipDel;
+    if (!id) return;
+    clips = clips.filter((c) => c.id !== id);
+    await cdb('readwrite', (s) => s.delete(id)).catch(() => {});
+    renderClips();
+  };
+  $('#clone-list').onchange = async (e) => {
+    const c = clips.find((k) => k.id === e.target.dataset.clipText);
+    if (!c) return;
+    c.text = e.target.value;
+    await saveClip(c);
+    renderClips();
+  };
+  $('#clone-transcribe').onclick = transcribeClips;
+  $('#clone-profile').onclick = cloneProfile;
+  $('#clone-zip').onclick = exportDataset;
+  $('#clone-clear').onclick = async () => {
+    if (!clips.length || !confirm('ဖမ်းထားသော/တင်ထားသော အသံအားလုံးကို ဖျက်မလား?')) return;
+    clips = [];
+    await cdb('readwrite', (s) => s.clear()).catch(() => {});
+    renderClips();
+  };
+  renderClips();
+  cdb('readonly', (s) => s.getAll()).then((rows) => {
+    clips = (rows || []).sort((a, b) => a.at - b.at || a.n - b.n);
+    clipSeq = clips.length;
+    renderClips();
+  }).catch(() => {});
+}
+
 /* ───────────── Wiring ───────────── */
 
 function onTextChange() {
@@ -805,6 +1150,7 @@ async function init() {
   getSamples();
   refreshHave();
   restoreLast();
+  initClone();
   setInterval(updateStorage, 15000);
   if ('serviceWorker' in navigator) {
     // sw.js adds the headers that allow multi-threading; they apply after one reload.
