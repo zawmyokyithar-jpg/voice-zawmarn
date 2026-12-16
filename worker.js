@@ -250,6 +250,19 @@ function stretch(x, factor) {
   return out.slice(0, outLen);
 }
 
+/** Remove the near-silent lead-in and tail around a sentence (keeps 60 ms) so sentences join smoothly. */
+function trimSilence(x, rate = RATE) {
+  let peak = 0;
+  for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
+  const thr = Math.max(0.005, peak * 0.02);
+  let a = 0, b = x.length;
+  while (a < b && Math.abs(x[a]) < thr) a++;
+  while (b > a && Math.abs(x[b - 1]) < thr) b--;
+  if (b <= a) return x;
+  const pad = Math.round(rate * 0.06);
+  return x.subarray(Math.max(0, a - pad), Math.min(x.length, b + pad));
+}
+
 function resample(x, ratio) {
   if (Math.abs(ratio - 1) < 1e-3) return x;
   const out = new Float32Array(Math.floor(x.length / ratio));
@@ -344,13 +357,16 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
     const first = speakable[0];
     const [head, ...rest] = splitSentences(first.text, 80);
     if (rest.length) {
-      const extra = { text: rest.join(' '), voice: first.voice };
+      const extra = { text: rest.join(' '), voice: first.voice, noGap: true };
       first.text = head;
       units.splice(units.indexOf(first) + 1, 0, extra);
       speakable.splice(1, 0, extra);
     }
   }
+  const totalChars = speakable.reduce((n, u) => n + u.text.length, 0);
+  let doneChars = 0;
   const gap = new Float32Array(Math.round((RATE * 0.2) / speed));
+  const gapAfter = (i) => (units[i + 1]?.text && !units[i + 1].noGap ? [gap] : []);
   const silence = (s) => new Float32Array(Math.round(RATE * s));
   let sent = 0;
   // Hand over finished audio in reading order, even though rendering is grouped by model.
@@ -359,7 +375,7 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
       const u = units[sent];
       if (u.text && !u.pcm) return;
       const pcm = u.pause !== undefined ? silence(u.pause)
-        : normalizePeak(concat(units[sent + 1]?.text ? [u.pcm, gap] : [u.pcm]));
+        : normalizePeak(concat([u.pcm, ...gapAfter(sent)]));
       post({ type: 'chunk', id, pcm }, [pcm.buffer]);
     }
   };
@@ -383,15 +399,16 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
           post({ type: 'warn', message: 'Nara အသံသည် အင်္ဂလိပ်စာလုံးကို ကျော်သွားနိုင်ပါသည်။ "အသံထွက် ပြင်မည်" တွင် မြန်မာလို အစားထိုးပါ' });
         }
         const synth = await loadNara(v, backend);
-        post({ type: 'progress', id, done: n, total: speakable.length });
+        post({ type: 'progress', id, done: n, total: speakable.length, chars: doneChars, totalChars });
         pcm = await synth.synthesize(u.text);
       }
       pcm = Float32Array.from(pcm);
       remember(key, pcm);
     }
-    u.pcm = shapeVoice(pcm, v.semitones, speed * (v.tempo || 1));
+    u.pcm = shapeVoice(trimSilence(pcm), v.semitones, speed * (v.tempo || 1));
     flushStream();
-    post({ type: 'progress', id, done: ++n, total: speakable.length });
+    doneChars += u.text.length;
+    post({ type: 'progress', id, done: ++n, total: speakable.length, chars: doneChars, totalChars });
   }
   flushStream(); // trailing pauses
 
@@ -399,8 +416,7 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
   units.forEach((u, i) => {
     if (u.pause !== undefined) out.push(silence(u.pause));
     else {
-      out.push(u.pcm);
-      if (units[i + 1]?.text) out.push(gap);
+      out.push(u.pcm, ...gapAfter(i));
     }
   });
   const samples = normalizePeak(concat(out));

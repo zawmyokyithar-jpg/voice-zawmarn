@@ -89,11 +89,10 @@ function startWorker() {
 let live = null;
 function openLive() {
   stopLive();
-  live = { ctx: new AudioContext(), next: 0 };
+  live = { ctx: new AudioContext(), next: 0, queue: [], started: false, finished: false };
   live.ctx.resume();
 }
-function playChunk(pcm) {
-  if (!live || !pcm.length) return;
+function scheduleChunk(pcm) {
   const { ctx } = live;
   const buf = ctx.createBuffer(1, pcm.length, 24000);
   buf.copyToChannel(pcm, 0);
@@ -107,6 +106,32 @@ function playChunk(pcm) {
   src.onended = () => {
     if (live?.ctx === ctx && ctx.currentTime >= live.next - 0.1) $('#stop-live').classList.add('hidden');
   };
+}
+/* Rendering can be slower than speech. Starting at once would leave a gap after every sentence,
+ * so playback waits until the audio already rendered lasts longer than the rendering still to do. */
+function pumpLive() {
+  if (!live || live.started) return;
+  const buffered = live.queue.reduce((n, p) => n + p.length, 0) / 24000;
+  const need = live.rate === undefined ? Infinity : (live.rate * live.left) / 1000 * 1.3 + 0.5;
+  if (live.finished || buffered >= need) {
+    live.started = true;
+    for (const pcm of live.queue.splice(0)) scheduleChunk(pcm);
+  }
+}
+function liveProgress({ done, total, chars, totalChars }) {
+  if (!live) return;
+  const now = performance.now();
+  if (!live.mark) live.mark = { t: now, c: chars }; // baseline: model loading is not counted
+  else if (chars > live.mark.c) live.rate = (now - live.mark.t) / (chars - live.mark.c); // ms per character
+  live.left = Math.max(0, totalChars - chars);
+  live.finished = done >= total;
+  pumpLive();
+}
+function playChunk(pcm) {
+  if (!live || !pcm.length) return;
+  if (live.started) return scheduleChunk(pcm);
+  live.queue.push(pcm);
+  pumpLive();
 }
 function stopLive() {
   live?.ctx.close();
@@ -354,7 +379,9 @@ async function restoreLast() {
 async function synthesize(segments, speed, stream = false) {
   let started = 0, first = 0;
   const res = await call('tts', { segments, speed, stream, dictionary: store.get('dict', []) },
-    ({ done, total }) => {
+    (p) => {
+      const { done, total } = p;
+      liveProgress(p);
       // Time the pace from the first progress message so model loading is not counted.
       if (!started) { started = performance.now(); first = done; }
       const left = done > first ? Math.ceil(((performance.now() - started) / 1000 / (done - first)) * (total - done)) : 0;
@@ -392,6 +419,7 @@ const generate = () => guarded(async () => {
   try { res = await synthesize(buildSegments(), Number($('#speed').value), $('#autoplay').checked); }
   catch (e) { info.classList.add('hidden'); throw e; }
   finally { clearInterval(tick); }
+  if (live && !live.started) { live.finished = true; pumpLive(); } // never leave audio waiting
   const took = lap();
   info.textContent = `✓ ${took} s`;
   showResult({ blob: res.blob, peaks: res.peaks, seconds: res.seconds, took });
