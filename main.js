@@ -181,16 +181,31 @@ function stateBtn(v) {
   return `<button data-download="${esc(key)}" class="dl" aria-label="${esc(v.name)} ကို ဒေါင်းလုပ်လုပ်မည်" title="ဒေါင်းလုပ်လုပ်မည်">⬇</button>`;
 }
 
+const NARA_BASE = 'https://huggingface.co/YeeNyunn/nara-mini-v1/resolve/main/onnx/';
+const NARA_MIN = { 'encoder.onnx': 1e6, 'decoder.onnx': 1e6, 'voice.json': 1 }; // smaller than this = incomplete
+
+/** Size of a cached file; 0 when missing, Infinity when the size is unknown. A ✓ must mean "complete and usable offline". */
+async function cachedSize(cache, req) {
+  const res = await cache.match(req);
+  if (!res) return 0;
+  const len = Number(res.headers.get('content-length'));
+  return len > 0 ? len : Infinity;
+}
+
 async function refreshHave() {
   have.clear();
   try {
-    const urls = (await (await caches.open('zmv-models-v1')).keys()).map((r) => r.url);
+    const cache = await caches.open('zmv-models-v1');
     for (const b of ['shoon', 'thazin', 'ko-banyar', 'htet-myat']) {
-      if (['encoder.onnx', 'decoder.onnx', 'voice.json'].every((f) => urls.some((u) => u.endsWith(`/onnx/${b}/${f}`)))) have.add(b);
+      const files = Object.keys(NARA_MIN);
+      const sizes = await Promise.all(files.map((f) => cachedSize(cache, `${NARA_BASE}${b}/${f}`)));
+      if (files.every((f, i) => sizes[i] >= NARA_MIN[f])) have.add(b);
     }
     if (await caches.has('transformers-cache')) {
-      const k = (await (await caches.open('transformers-cache')).keys()).map((r) => r.url);
-      if (k.some((u) => /onnx\/model[^/]*\.onnx/.test(u))) have.add('kokoro');
+      const tc = await caches.open('transformers-cache');
+      for (const req of await tc.keys()) {
+        if (/onnx\/model[^/]*\.onnx/.test(req.url) && (await cachedSize(tc, req)) >= 1e7) { have.add('kokoro'); break; }
+      }
     }
   } catch { /* Cache API unavailable: every voice shows as not downloaded */ }
   renderVoices();
@@ -310,6 +325,28 @@ function buildSegments() {
 let wavBlob = null, peaks = null;
 const audio = new Audio();
 
+/* The last generated audio is kept in IndexedDB so it survives a page refresh. */
+const LAST = '__last__';
+const saveLast = (blob, pk, seconds, took) =>
+  sidb('readwrite', (s) => s.put({ id: LAST, blob, peaks: pk, seconds, took })).catch(() => {});
+
+function showResult({ blob, peaks: pk, seconds, took }) {
+  wavBlob = blob;
+  peaks = pk;
+  URL.revokeObjectURL(audio.src);
+  audio.src = URL.createObjectURL(wavBlob);
+  audio.dataset.seconds = seconds;
+  $('#took').textContent = took ? `⏱ ထုတ်ချိန် ${took} s` : '';
+  $('#player').classList.remove('hidden');
+  drawWave();
+  $('#time').textContent = `0:00 / ${clock(seconds)}`;
+}
+
+async function restoreLast() {
+  const rec = await loadSample(LAST);
+  if (rec?.blob && rec.peaks) showResult(rec);
+}
+
 async function synthesize(segments, speed, stream = false) {
   let started = 0, first = 0;
   const res = await call('tts', { segments, speed, stream, dictionary: store.get('dict', []) },
@@ -353,15 +390,8 @@ const generate = () => guarded(async () => {
   finally { clearInterval(tick); }
   const took = lap();
   info.textContent = `✓ ${took} s`;
-  $('#took').textContent = `⏱ ထုတ်ချိန် ${took} s`;
-  wavBlob = res.blob;
-  peaks = res.peaks;
-  URL.revokeObjectURL(audio.src);
-  audio.src = URL.createObjectURL(wavBlob);
-  $('#player').classList.remove('hidden');
-  drawWave();
-  $('#time').textContent = `0:00 / ${clock(res.seconds)}`;
-  audio.dataset.seconds = res.seconds;
+  showResult({ blob: res.blob, peaks: res.peaks, seconds: res.seconds, took });
+  saveLast(res.blob, res.peaks, res.seconds, took);
   refreshHave().then(warmSamples);
 });
 
@@ -774,6 +804,7 @@ async function init() {
   updateStorage();
   getSamples();
   refreshHave();
+  restoreLast();
   setInterval(updateStorage, 15000);
   if ('serviceWorker' in navigator) {
     // sw.js adds the headers that allow multi-threading; they apply after one reload.
