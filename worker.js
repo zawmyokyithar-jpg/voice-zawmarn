@@ -232,11 +232,16 @@ const STYLES = {
   နှေး: { semitones: 0, tempo: 0.8, peak: 0.85, alias: ['ဖြည်းဖြည်း'] },
   မြန်: { semitones: 0, tempo: 1.25, peak: 0.85, alias: ['အမြန်', 'မြန်မြန်'] },
 };
+/* Tags are compared after canonicalising: keyboards and the chips can produce sequences that look the same
+ * but differ in code points (asat/dot-below order, medial/ေ order, digit ၀ typed for the letter ဝ, zero-width marks). */
+const canonTag = (s) => s.normalize('NFC').replace(/[\s​-‍﻿]/g, '')
+  .replace(/ေ([ျ-ှ]+)/g, '$1ေ')
+  .replace(/၀/g, 'ဝ');
 const STYLE_NAMES = {};
-for (const [name, st] of Object.entries(STYLES)) { STYLE_NAMES[name] = name; for (const a of st.alias) STYLE_NAMES[a] = name; }
-STYLE_NAMES['ပုံမှန်'] = null;
-const STYLE_RE_SRC = '\\[\\s*(' + Object.keys(STYLE_NAMES).sort((a, b) => b.length - a.length).join('|') +
-  ')\\s*([0-9၀-၉]+(?:\\.[0-9၀-၉]+)?)?\\s*\\]';
+for (const [name, st] of Object.entries(STYLES)) { STYLE_NAMES[canonTag(name)] = name; for (const a of st.alias) STYLE_NAMES[canonTag(a)] = name; }
+STYLE_NAMES[canonTag('ပုံမှန်')] = null;
+// Any [name] or [name amount]; whether "name" is a style is decided in parseStyles, so [ရပ် 1s] is left alone.
+const STYLE_RE_SRC = '\\[\\s*([^\\[\\]\\n]*?)\\s*([0-9၀-၉]+(?:\\.[0-9၀-၉]+)?)?\\s*\\]';
 
 function styleFor(name, amount) {
   const base = STYLE_NAMES[name] && STYLES[STYLE_NAMES[name]];
@@ -258,8 +263,10 @@ function parseStyles(text) {
     let style = null, last = 0, m;
     const push = (t) => { if (t.trim()) out.push({ text: t, style }); };
     while ((m = re.exec(line))) {
+      const key = canonTag(m[1]);
+      if (!Object.hasOwn(STYLE_NAMES, key)) continue; // not a style tag (for example [ရပ် 1s]): keep it in the text
       push(line.slice(last, m.index));
-      style = styleFor(m[1], m[2]);
+      style = styleFor(key, m[2]);
       last = re.lastIndex;
     }
     push(line.slice(last));
