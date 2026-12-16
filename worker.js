@@ -419,7 +419,12 @@ async function runAnalyze({ samples, rate }) {
 /** Download a voice's model files into the cache without loading them into memory. */
 async function runPrefetch({ model, backend }) {
   cancelled = false;
-  if (model === 'kokoro') { await loadKokoro(backend); return {}; }
+  if (model === 'kokoro') {
+    const tts = await loadKokoro(backend);
+    // Voice files are fetched on first use, so fetch them now to make the voices work offline.
+    for (const voice of ['af_heart', 'am_michael']) await tts.generate('Hi', { voice });
+    return {};
+  }
   const cache = await caches.open(MODEL_CACHE);
   for (const f of ['voice.json', 'encoder.onnx', 'decoder.onnx']) {
     const url = `${NARA_BASE}${model}/${f}`;
