@@ -88,6 +88,24 @@
           <button id="clear" class="chip">🧹 အသစ်စမည်</button>
           <span class="count-box">✍ စာလုံးရေ <b id="count">0</b></span>
         </div>
+        <details class="mt-2 text-sm">
+          <summary class="cursor-pointer text-zinc-400">🎭 အသံပုံစံ (ကြောက်လန့်၊ ဒေါသ …)</summary>
+          <p class="mt-2 text-[11px] leading-snug text-zinc-400">စာကြောင်းရှေ့မှာ <b class="text-zinc-200">[ကြောက်လန့်]</b> လို့ ရေးပါ။ အဲဒီစာကြောင်း အဆုံးအထိ သက်ရောက်ပါတယ်။ တစ်ကြောင်းအလယ်မှာ <b class="text-zinc-200">[ပုံမှန်]</b> ရေးရင် ပြန်ပုံမှန်ဖြစ်ပါတယ်။ ဂဏန်းထည့်ရင် ပိုပြင်း/ပေါ့ပါတယ် (<b class="text-zinc-200">[ကြောက်လန့် 1.5]</b>၊ <b class="text-zinc-200">[ကြောက်လန့် 0.5]</b>)။</p>
+          <p class="mt-1 text-[11px] leading-snug text-zinc-400">ဥပမာ — <span class="text-zinc-200">[ကြောက်လန့်] ကယ်ပါဦး! တစ်ယောက်ယောက် ရှိလား? [ပုံမှန်] ကျွန်တော် ဘာမှမဖြစ်ပါဘူး။</span></p>
+          <p class="mt-1 text-[11px] leading-snug text-amber-400/90">ဒါတွေက စိတ်ခံစားမှုကို တကယ်ဖော်ထုတ်တာ မဟုတ်ပါ။ အသံနိမ့်မြင့်၊ အမြန်နှုန်း၊ အကျယ်အတိုး (ကြောက်လန့်မှာ အနည်းငယ်တုန်ခါမှုပါ) ကို ချိန်ပေးတာပါ။</p>
+          <div class="mt-2 flex flex-wrap gap-1.5 text-xs">
+            <button type="button" data-style="ကြောက်လန့်" class="chip">😱 ကြောက်လန့်</button>
+            <button type="button" data-style="ဒေါသ" class="chip">😠 ဒေါသ</button>
+            <button type="button" data-style="ဝမ်းနည်း" class="chip">😢 ဝမ်းနည်း</button>
+            <button type="button" data-style="ပျော်" class="chip">😄 ပျော်</button>
+            <button type="button" data-style="အံ့ဩ" class="chip">😲 အံ့ဩ</button>
+            <button type="button" data-style="တိုးတိုး" class="chip">🤫 တိုးတိုး</button>
+            <button type="button" data-style="အော်" class="chip">📢 အော်</button>
+            <button type="button" data-style="နှေး" class="chip">🐢 နှေး</button>
+            <button type="button" data-style="မြန်" class="chip">⚡ မြန်</button>
+            <button type="button" data-style="ပုံမှန်" class="chip">⏺ ပုံမှန်</button>
+          </div>
+        </details>
         <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           <label class="flex min-w-[200px] flex-1 items-center gap-2 text-zinc-400">အမြန်နှုန်း
             <input id="speed" type="range" min="0.5" max="2" step="0.01" value="1" class="flex-1">

@@ -217,6 +217,62 @@ function inlineEnglishVoice(v) {
   return { engine: 'kokoro', kokoroVoice: male ? 'am_michael' : 'af_heart', semitones: v.semitones || 0, tempo: v.tempo || 1 };
 }
 
+/* ───────────── Voice styles: [ကြောက်လန့်] စာသား ─────────────
+ * Nara has no emotion control. A style only changes pitch, speed, loudness and (for fear) a slight tremble.
+ * A tag applies to the rest of its line, until [ပုံမှန်] or the next tag. "[ကြောက်လန့် 1.5]" makes it stronger.
+ */
+const STYLES = {
+  ကြောက်လန့်: { semitones: 2.5, tempo: 1.12, peak: 0.85, tremolo: [7, 0.22], alias: ['ကြောက်လန့်တကြား', 'ကြောက်', 'တုန်လှုပ်'] },
+  ဒေါသ: { semitones: 1, tempo: 1.1, peak: 1, alias: ['ဒေါသထွက်', 'ဒေါသကြီး', 'ဆူ'] },
+  ဝမ်းနည်း: { semitones: -2, tempo: 0.85, peak: 0.6, alias: ['ဝမ်းနည်းကြေကွဲ', 'ဝမ်းနည်းစွာ', 'ငို'] },
+  ပျော်: { semitones: 1.5, tempo: 1.08, peak: 0.92, alias: ['ပျော်ရွှင်', 'ဝမ်းသာ'] },
+  အံ့ဩ: { semitones: 3, tempo: 1.03, peak: 0.95, alias: ['အံ့သြ', 'အံ့ဩတကြီး'] },
+  တိုးတိုး: { semitones: -0.5, tempo: 0.92, peak: 0.4, alias: ['တိုးတိုးလေး', 'ကိုယ်တိုင်ပြော'] },
+  အော်: { semitones: 2, tempo: 1.05, peak: 1, alias: ['အော်ဟစ်', 'ဟစ်'] },
+  နှေး: { semitones: 0, tempo: 0.8, peak: 0.85, alias: ['ဖြည်းဖြည်း'] },
+  မြန်: { semitones: 0, tempo: 1.25, peak: 0.85, alias: ['အမြန်', 'မြန်မြန်'] },
+};
+const STYLE_NAMES = {};
+for (const [name, st] of Object.entries(STYLES)) { STYLE_NAMES[name] = name; for (const a of st.alias) STYLE_NAMES[a] = name; }
+STYLE_NAMES['ပုံမှန်'] = null;
+const STYLE_RE_SRC = '\\[\\s*(' + Object.keys(STYLE_NAMES).sort((a, b) => b.length - a.length).join('|') +
+  ')\\s*([0-9၀-၉]+(?:\\.[0-9၀-၉]+)?)?\\s*\\]';
+
+function styleFor(name, amount) {
+  const base = STYLE_NAMES[name] && STYLES[STYLE_NAMES[name]];
+  if (!base) return null; // [ပုံမှန်]
+  const k = Math.min(2, Math.max(0.3, amount ? Number(amount.replace(/[၀-၉]/g, (c) => c.charCodeAt(0) - 0x1040)) : 1)) || 1;
+  return {
+    semitones: base.semitones * k,
+    tempo: 1 + (base.tempo - 1) * k,
+    peak: Math.min(1, Math.max(0.2, 0.85 + (base.peak - 0.85) * k)),
+    tremolo: base.tremolo ? [base.tremolo[0], Math.min(0.6, base.tremolo[1] * k)] : null,
+  };
+}
+
+/** Split text into [{ text, style }]. A style lasts until the end of its line. */
+function parseStyles(text) {
+  const out = [];
+  for (const line of text.split('\n')) {
+    const re = new RegExp(STYLE_RE_SRC, 'g');
+    let style = null, last = 0, m;
+    const push = (t) => { if (t.trim()) out.push({ text: t, style }); };
+    while ((m = re.exec(line))) {
+      push(line.slice(last, m.index));
+      style = styleFor(m[1], m[2]);
+      last = re.lastIndex;
+    }
+    push(line.slice(last));
+  }
+  return out;
+}
+
+/** Amplitude tremble (hz, depth 0..1), applied in place. */
+function tremolo(x, hz, depth) {
+  for (let i = 0; i < x.length; i++) x[i] *= 1 - depth / 2 + (depth / 2) * Math.sin((2 * Math.PI * hz * i) / RATE);
+  return x;
+}
+
 /* ───────────── Text preprocessing ───────────── */
 
 function applyDictionary(text, dict) {
@@ -399,13 +455,13 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream, englis
   cancelled = false;
   const units = [];
   for (const seg of segments) {
-    for (const part of parsePauses(seg.text)) {
+    for (const chunk of parseStyles(seg.text)) for (const part of parsePauses(chunk.text)) {
       if (part.pause !== undefined) { units.push({ pause: part.pause }); continue; }
       for (const s of splitSentences(respellEnglish(applyDictionary(part.text, dictionary), english))) {
-        if (seg.voice.engine !== 'nara' || english === 'burmese') { units.push({ text: s, voice: seg.voice }); continue; }
+        if (seg.voice.engine !== 'nara' || english === 'burmese') { units.push({ text: s, voice: seg.voice, style: chunk.style }); continue; }
         // English words in a Burmese sentence are read by the English voice and joined without a pause.
         splitEnglish(s).forEach((r, i) => units.push({
-          text: r.text, noGap: i > 0,
+          text: r.text, noGap: i > 0, style: chunk.style,
           voice: r.english ? inlineEnglishVoice(seg.voice) : seg.voice,
           host: r.english ? seg.voice.key : undefined,
         }));
@@ -418,7 +474,7 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream, englis
     const first = speakable[0];
     const [head, ...rest] = splitSentences(first.text, 80);
     if (rest.length) {
-      const extra = { text: rest.join(' '), voice: first.voice, noGap: true };
+      const extra = { text: rest.join(' '), voice: first.voice, noGap: true, style: first.style };
       first.text = head;
       units.splice(units.indexOf(first) + 1, 0, extra);
       speakable.splice(1, 0, extra);
@@ -436,7 +492,7 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream, englis
       const u = units[sent];
       if (u.text && !u.pcm) return;
       const pcm = u.pause !== undefined ? silence(u.pause)
-        : normalizePeak(concat([u.pcm, ...gapAfter(sent)]));
+        : concat([u.pcm, ...gapAfter(sent)]);
       post({ type: 'chunk', id, pcm }, [pcm.buffer]);
     }
   };
@@ -480,8 +536,12 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream, englis
       pcm = Float32Array.from(pcm);
       if (pcm.length) remember(key, pcm);
     }
-    // Equal peak level, so a Burmese and an English voice sound balanced inside one sentence.
-    u.pcm = normalizePeak(Float32Array.from(shapeVoice(trimSilence(pcm), v.semitones, speed * (v.tempo || 1))), 0.85);
+    // Each unit gets its own peak level: equal for plain speech (a Burmese and an English voice stay balanced),
+    // different for styles such as [တိုးတိုး] or [အော်].
+    const st = u.style || { semitones: 0, tempo: 1, peak: 0.85, tremolo: null };
+    const shaped = Float32Array.from(shapeVoice(trimSilence(pcm), (v.semitones || 0) + st.semitones, speed * (v.tempo || 1) * st.tempo));
+    if (st.tremolo) tremolo(shaped, st.tremolo[0], st.tremolo[1]);
+    u.pcm = normalizePeak(shaped, st.peak);
     flushStream();
     doneChars += u.text.length;
     post({ type: 'progress', id, done: ++n, total: speakable.length, chars: doneChars, totalChars });

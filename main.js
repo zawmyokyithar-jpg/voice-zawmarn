@@ -1088,6 +1088,7 @@ async function init() {
   document.querySelectorAll('[data-speed-step]').forEach((b) => { b.onclick = () => setSpeed(Number($('#speed').value) + Number(b.dataset.speedStep)); });
   setSpeed(store.get('speed', 1));
   document.querySelectorAll('[data-pause]').forEach((b) => { b.onclick = () => insertAtCursor(`[ရပ် ${b.dataset.pause}s]`); });
+  document.querySelectorAll('[data-style]').forEach((b) => { b.onclick = () => insertAtCursor(`[${b.dataset.style}] `); });
   $('#story').onchange = renderStoryMap;
   $('#story-map').onchange = (e) => {
     const map = store.get('map', {});
