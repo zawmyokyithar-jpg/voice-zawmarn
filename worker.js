@@ -216,7 +216,7 @@ function splitSentences(text, limit = 180) {
 
 /** WSOLA time-stretch: changes duration by `factor` without changing pitch. */
 function stretch(x, factor) {
-  if (Math.abs(factor - 1) < 0.01 || x.length < 2048) return x;
+  if (Math.abs(factor - 1) < 0.002 || x.length < 2048) return x;
   const N = 960, hop = N / 2, search = 240;
   const outLen = Math.round(x.length * factor);
   const out = new Float32Array(outLen + N);

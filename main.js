@@ -35,7 +35,7 @@ const BUILTIN = [
   kk('am_michael', 'Michael', '🎙️', 'English · male'),
 ];
 const PREVIEW = {
-  nara: 'မြန်မာစကားကို မြန်မာလိုပီသစွာ‌ပြောပေးမယ့် အသံအဖြစ်သို့ အခမဲ့ကူးပြောင်းပေးမှာ ဖြစ်ပါတယ်။',
+  nara: 'မြန်မာစကားကို မြန်မာလိုပီသစွာ အခမဲ့ကူးပြောင်းပေးမှာ ဖြစ်ပါတယ်။',
   kokoro: 'Hello, this is a preview of my voice.',
 };
 
@@ -339,6 +339,7 @@ function showResult({ blob, peaks: pk, seconds, took }) {
   URL.revokeObjectURL(audio.src);
   audio.src = URL.createObjectURL(wavBlob);
   audio.dataset.seconds = seconds;
+  resetClip();
   $('#took').textContent = took ? `⏱ ထုတ်ချိန် ${took} s` : '';
   $('#player').classList.remove('hidden');
   drawWave();
@@ -494,6 +495,7 @@ function drawWave() {
     ctx.fillStyle = i / bars < progress ? '#34d399' : '#475569';
     ctx.fillRect(i * 4 * devicePixelRatio, (c.height - h) / 2, 2 * devicePixelRatio, h);
   }
+  drawClipOverlay(c, ctx);
 }
 audio.ontimeupdate = () => {
   $('#time').textContent = `${clock(audio.currentTime)} / ${clock(Number(audio.dataset.seconds) || 0)}`;
@@ -1037,6 +1039,134 @@ function initClone() {
   }).catch(() => {});
 }
 
+/* ───────────── Clip tools: cut the generated audio and download only that part ───────────── */
+
+let clipSel = { start: 0, end: 0 }; // seconds
+let clipPlaying = false, dragHandle = null, dragMoved = false;
+const audioLen = () => Number(audio.dataset.seconds) || 0;
+const fmtT = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
+
+function syncClipUI() {
+  $('#clip-start').value = clipSel.start.toFixed(2);
+  $('#clip-end').value = clipSel.end.toFixed(2);
+  $('#clip-info').textContent = `ရွေးထားသည်: ${fmtT(clipSel.start)} → ${fmtT(clipSel.end)} · ${(clipSel.end - clipSel.start).toFixed(2)} s`;
+}
+
+function resetClip() {
+  clipSel = { start: 0, end: audioLen() };
+  syncClipUI();
+}
+
+function setClip(which, t) {
+  const total = audioLen();
+  if (!total) return;
+  t = Math.max(0, Math.min(total, Number(t) || 0));
+  const MIN = Math.min(0.05, total / 2);
+  if (which === 'start') clipSel.start = Math.min(t, clipSel.end - MIN);
+  else clipSel.end = Math.max(t, clipSel.start + MIN);
+  clipSel.start = Math.max(0, clipSel.start);
+  clipSel.end = Math.min(total, clipSel.end);
+  syncClipUI();
+  drawWave();
+}
+
+/** Dim everything outside the selection and, while the clip panel is open, draw the two handles. */
+function drawClipOverlay(c, ctx) {
+  const total = audioLen();
+  if (!total) return;
+  const open = $('#clip-box').open;
+  const full = clipSel.start <= 0.005 && clipSel.end >= total - 0.005;
+  if (!open && full) return;
+  const x0 = (clipSel.start / total) * c.width, x1 = (clipSel.end / total) * c.width;
+  ctx.fillStyle = 'rgba(10,10,12,.62)';
+  ctx.fillRect(0, 0, x0, c.height);
+  ctx.fillRect(x1, 0, c.width - x1, c.height);
+  if (!open) return;
+  const w = 3 * devicePixelRatio, r = 6 * devicePixelRatio;
+  ctx.fillStyle = '#ff3b30';
+  for (const x of [x0, x1]) {
+    ctx.fillRect(x - w / 2, 0, w, c.height);
+    ctx.beginPath();
+    ctx.arc(x, r, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function playClip() {
+  if (!wavBlob) return;
+  audio.currentTime = clipSel.start;
+  clipPlaying = true;
+  audio.play().catch(() => { clipPlaying = false; });
+  const tick = () => {
+    if (!clipPlaying) return;
+    if (audio.paused) { clipPlaying = false; return; }
+    if (audio.currentTime >= clipSel.end) {
+      audio.pause();
+      audio.currentTime = clipSel.end;
+      clipPlaying = false;
+      return;
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+/** Cut [start, end] out of the generated WAV (16-bit mono, as written by the worker) and download it. */
+async function saveClipWav() {
+  if (!wavBlob) return;
+  const dv = new DataView(await wavBlob.arrayBuffer());
+  const rate = dv.getUint32(24, true);
+  const total = (dv.byteLength - 44) >> 1;
+  const a = Math.max(0, Math.round(clipSel.start * rate)), b = Math.min(total, Math.round(clipSel.end * rate));
+  if (b - a < rate * 0.05) return toast('Clip တိုလွန်းသည်');
+  const out = new Float32Array(b - a);
+  for (let i = 0; i < out.length; i++) out[i] = dv.getInt16(44 + (a + i) * 2, true) / 32768;
+  const fade = Math.min(Math.round(rate * 0.005), out.length >> 1); // 5 ms fade so the cut does not click
+  for (let i = 0; i < fade; i++) {
+    const g = i / fade;
+    out[i] *= g;
+    out[out.length - 1 - i] *= g;
+  }
+  download(pcmToWav(out, rate), `zaw-marn-voice-clip-${clipSel.start.toFixed(2)}-${clipSel.end.toFixed(2)}.wav`);
+}
+
+function initClipTools() {
+  const wave = $('#wave');
+  const posAt = (e) => {
+    const r = wave.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * audioLen();
+  };
+  wave.onpointerdown = (e) => {
+    dragMoved = false;
+    if (!$('#clip-box').open || !peaks || !audioLen()) return;
+    const r = wave.getBoundingClientRect(), total = audioLen();
+    const px = (t) => r.left + (t / total) * r.width;
+    const ds = Math.abs(e.clientX - px(clipSel.start)), de = Math.abs(e.clientX - px(clipSel.end));
+    if (Math.min(ds, de) > 22) return; // not near a handle: a tap just seeks
+    dragHandle = ds <= de ? 'start' : 'end';
+    wave.setPointerCapture(e.pointerId);
+  };
+  wave.onpointermove = (e) => {
+    if (!dragHandle) return;
+    dragMoved = true;
+    setClip(dragHandle, posAt(e));
+  };
+  wave.onpointerup = wave.onpointercancel = () => { dragHandle = null; };
+
+  $('#clip-start').onchange = (e) => setClip('start', e.target.value);
+  $('#clip-end').onchange = (e) => setClip('end', e.target.value);
+  $('#clip-box').onclick = (e) => {
+    const n = e.target.closest('[data-clip-nudge]');
+    if (n) return setClip(n.dataset.clipNudge, clipSel[n.dataset.clipNudge] + Number(n.dataset.d));
+    const m = e.target.closest('[data-clip-mark]');
+    if (m) setClip(m.dataset.clipMark, audio.currentTime);
+  };
+  $('#clip-box').ontoggle = drawWave;
+  $('#clip-play').onclick = playClip;
+  $('#clip-reset').onclick = () => { resetClip(); drawWave(); };
+  $('#clip-save').onclick = saveClipWav;
+}
+
 /* ───────────── Wiring ───────────── */
 
 function onTextChange() {
@@ -1067,7 +1197,16 @@ async function init() {
     if (f) { $('#text').value = await f.text(); onTextChange(); }
     e.target.value = '';
   };
-  $('#speed').oninput = (e) => { $('#speed-val').textContent = Number(e.target.value).toFixed(1) + 'x'; };
+  const setSpeed = (v) => {
+    const x = Math.min(2, Math.max(0.5, Math.round(Number(v) * 100) / 100 || 1));
+    $('#speed').value = x.toFixed(2);
+    $('#speed-val').textContent = x.toFixed(2) + 'x';
+    store.set('speed', x);
+  };
+  $('#speed').oninput = (e) => setSpeed(e.target.value);
+  document.querySelectorAll('[data-speed-set]').forEach((b) => { b.onclick = () => setSpeed(b.dataset.speedSet); });
+  document.querySelectorAll('[data-speed-step]').forEach((b) => { b.onclick = () => setSpeed(Number($('#speed').value) + Number(b.dataset.speedStep)); });
+  setSpeed(store.get('speed', 1));
   document.querySelectorAll('[data-pause]').forEach((b) => { b.onclick = () => insertAtCursor(`[ရပ် ${b.dataset.pause}s]`); });
   $('#story').onchange = renderStoryMap;
   $('#story-map').onchange = (e) => {
@@ -1105,6 +1244,7 @@ async function init() {
   };
   $('#play').onclick = () => (audio.paused ? audio.play() : audio.pause());
   $('#wave').onclick = (e) => {
+    if (dragMoved) { dragMoved = false; return; }
     audio.currentTime = (e.offsetX / e.target.clientWidth) * Number(audio.dataset.seconds);
   };
   $('#save-wav').onclick = () => wavBlob && download(wavBlob, `zaw-marn-voice-${Date.now()}.wav`);
@@ -1151,6 +1291,7 @@ async function init() {
   refreshHave();
   restoreLast();
   initClone();
+  initClipTools();
   setInterval(updateStorage, 15000);
   if ('serviceWorker' in navigator) {
     // sw.js adds the headers that allow multi-threading; they apply after one reload.
