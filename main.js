@@ -35,7 +35,7 @@ const BUILTIN = [
   kk('am_michael', 'Michael', '🎙️', 'English · male'),
 ];
 const PREVIEW = {
-  nara: 'မြန်မာစကားကို မြန်မာလိုပီသစွာ အခမဲ့ကူးပြောင်းပေးမှာ ဖြစ်ပါတယ်။',
+  nara: 'မြန်မာစကားကို မြန်မာလိုပီသစွာ‌ပြောပေးမယ့် အသံအဖြစ်သို့ အခမဲ့ကူးပြောင်းပေးမှာ ဖြစ်ပါတယ်။',
   kokoro: 'Hello, this is a preview of my voice.',
 };
 
