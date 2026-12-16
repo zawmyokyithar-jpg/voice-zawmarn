@@ -164,6 +164,59 @@ async function releaseAll() {
   nara = kokoro = asr = null;
 }
 
+/* ───────────── English words inside Burmese text ─────────────
+ * Nara cannot pronounce Latin letters. Common loanwords are respelled in Burmese below (add your own
+ * under "အသံထွက် ပြင်မည်"; your entries win). Other English runs go to the Kokoro English voice.
+ */
+const LOAN = {
+  subscribe: 'ဆပ်စ်ကရိုက်ဘ်', like: 'လိုက်ခ်', share: 'ရှဲယာ', comment: 'ကွန်မန့်', channel: 'ချန်နယ်',
+  video: 'ဗီဒီယို', youtube: 'ယူကျူ့ဘ်', facebook: 'ဖေ့စ်ဘွတ်ခ်', google: 'ဂူးဂဲလ်', tiktok: 'တစ်တော့ခ်',
+  instagram: 'အင်စတာဂရမ်', telegram: 'တယ်လီဂရမ်', viber: 'ဗိုင်ဘာ', messenger: 'မက်ဆင်ဂျာ',
+  website: 'ဝက်ဘ်ဆိုက်', internet: 'အင်တာနက်', online: 'အွန်လိုင်း', offline: 'အော့ဖ်လိုင်း',
+  app: 'အက်ပ်', download: 'ဒေါင်းလုဒ်', upload: 'အပ်လုဒ်', email: 'အီးမေးလ်', wifi: 'ဝိုင်ဖိုင်', 'wi-fi': 'ဝိုင်ဖိုင်',
+  ok: 'အိုကေ', okay: 'အိုကေ', hello: 'ဟယ်လို', hi: 'ဟိုင်း', bye: 'ဘိုင်', sorry: 'ဆောရီး', please: 'ပလီးစ်',
+  'thank you': 'သင့်ခ်ယူး', thanks: 'သင့်ခ်စ်', mobile: 'မိုဘိုင်း', computer: 'ကွန်ပျူတာ', laptop: 'လက်ပ်တော့ပ်',
+  software: 'ဆော့ဖ်ဝဲ', game: 'ဂိမ်း', news: 'နယူးစ်', live: 'လိုက်ဗ်', link: 'လင့်ခ်', click: 'ကလစ်',
+  notification: 'နိုတီဖီကေးရှင်း', bell: 'ဘဲလ်', follow: 'ဖော်လိုး', post: 'ပို့စ်', page: 'ပေ့ချ်', group: 'ဂရုပ်',
+  account: 'အကောင့်', password: 'ပတ်စ်ဝပ်', login: 'လော့ဂ်အင်', zoom: 'ဇူးမ်', meeting: 'မီတင်',
+  project: 'ပရောဂျက်', team: 'တီးမ်', chatgpt: 'ချက်ဂျီပီတီ', claude: 'ကလော့ဒ်',
+};
+const LETTERS = {
+  A: 'အေ', B: 'ဘီ', C: 'စီ', D: 'ဒီ', E: 'အီး', F: 'အက်ဖ်', G: 'ဂျီ', H: 'အိတ်ချ်', I: 'အိုင်', J: 'ဂျေ',
+  K: 'ကေ', L: 'အယ်လ်', M: 'အမ်', N: 'အန်', O: 'အို', P: 'ပီ', Q: 'ကျူး', R: 'အာ', S: 'အက်စ်', T: 'တီ',
+  U: 'ယူ', V: 'ဗွီ', W: 'ဒဗလျူ', X: 'အက်စ်', Y: 'ဝိုင်', Z: 'ဇက်',
+};
+const LOAN_RE = new RegExp('\\b(' + Object.keys(LOAN).sort((a, b) => b.length - a.length)
+  .map((k) => k.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')).join('|') + ')\\b', 'gi');
+
+/** mode: 'auto' | 'burmese' respell known words and spell acronyms; 'english' leaves everything to the English voice. */
+function respellEnglish(text, mode) {
+  if (mode === 'english') return text;
+  return text
+    .replace(LOAN_RE, (m) => LOAN[m.toLowerCase()])
+    .replace(/\b[A-Z]{2,6}\b/g, (m) => [...m].map((c) => LETTERS[c]).join(''));
+}
+
+/** Split a sentence into Burmese runs and runs of English words. */
+function splitEnglish(sentence) {
+  const re = /[A-Za-z][A-Za-z0-9'’.\-]*(?:[ \t]+[A-Za-z][A-Za-z0-9'’.\-]*)*/g;
+  const runs = [];
+  let last = 0, m;
+  while ((m = re.exec(sentence))) {
+    if (m.index > last) runs.push({ text: sentence.slice(last, m.index) });
+    runs.push({ text: m[0], english: true });
+    last = re.lastIndex;
+  }
+  if (last < sentence.length) runs.push({ text: sentence.slice(last) });
+  return runs.filter((r) => /[\p{L}\p{N}]/u.test(r.text)).map((r) => ({ ...r, text: r.text.trim() }));
+}
+
+/** The English voice that sits next to a Burmese one: same gender family, same pitch/tempo shaping. */
+function inlineEnglishVoice(v) {
+  const male = v.group === 'm' || ['ko-banyar', 'htet-myat'].includes(v.base);
+  return { engine: 'kokoro', kokoroVoice: male ? 'am_michael' : 'af_heart', semitones: v.semitones || 0, tempo: v.tempo || 1 };
+}
+
 /* ───────────── Text preprocessing ───────────── */
 
 function applyDictionary(text, dict) {
@@ -342,13 +395,21 @@ function medianPitch(x, rate) {
 
 /* ───────────── TTS job ───────────── */
 
-async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
+async function runTTS({ id, segments, dictionary, speed, backend, stream, english = 'auto' }) {
   cancelled = false;
   const units = [];
   for (const seg of segments) {
     for (const part of parsePauses(seg.text)) {
       if (part.pause !== undefined) { units.push({ pause: part.pause }); continue; }
-      for (const s of splitSentences(applyDictionary(part.text, dictionary))) units.push({ text: s, voice: seg.voice });
+      for (const s of splitSentences(respellEnglish(applyDictionary(part.text, dictionary), english))) {
+        if (seg.voice.engine !== 'nara' || english === 'burmese') { units.push({ text: s, voice: seg.voice }); continue; }
+        // English words in a Burmese sentence are read by the English voice and joined without a pause.
+        splitEnglish(s).forEach((r, i) => units.push({
+          text: r.text, noGap: i > 0,
+          voice: r.english ? inlineEnglishVoice(seg.voice) : seg.voice,
+          host: r.english ? seg.voice.key : undefined,
+        }));
+      }
     }
   }
   const speakable = units.filter((u) => u.text);
@@ -382,7 +443,9 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
 
   // Render grouped by model so a story does not reload a model on every speaker change.
   const modelKey = (v) => (v.engine === 'kokoro' ? 'kokoro' : v.key);
-  const order = [...speakable].sort((a, b) => modelKey(a.voice).localeCompare(modelKey(b.voice)));
+  const group = (u) => u.host || modelKey(u.voice); // inline English stays in reading order beside its Burmese voice
+  const order = [...speakable].sort((a, b) => group(a).localeCompare(group(b)));
+  let noKokoro = false, warnedKokoro = false;
   let n = 0;
   for (const u of order) {
     await new Promise((r) => setTimeout(r)); // let a cancel message arrive
@@ -392,8 +455,20 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
     let pcm = pcmCache.get(key);
     if (!pcm) {
       if (v.engine === 'kokoro') {
-        const tts = await loadKokoro(backend);
-        pcm = (await tts.generate(u.text, { voice: v.kokoroVoice })).audio;
+        if (u.host && !kokoro && !warnedKokoro) {
+          warnedKokoro = true;
+          post({ type: 'warn', message: 'English စာလုံးများကို English အသံ (Kokoro) ဖြင့် ဖတ်ပါမည် — ပထမအကြိမ် ~90 MB ဒေါင်းပါမယ်' });
+        }
+        try {
+          if (noKokoro) throw new Error('unavailable');
+          const tts = await loadKokoro(backend);
+          pcm = (await tts.generate(u.text, { voice: v.kokoroVoice })).audio;
+        } catch (e) {
+          if (!u.host) throw e;
+          if (!noKokoro) post({ type: 'warn', message: 'English အသံ (Kokoro) မရနိုင်ပါ — English စာလုံးများကို ကျော်ထားသည်: ' + String(e?.message || e) });
+          noKokoro = true;
+          pcm = new Float32Array(0);
+        }
       } else {
         if (/[A-Za-z]{2,}/.test(u.text)) {
           post({ type: 'warn', message: 'Nara အသံသည် အင်္ဂလိပ်စာလုံးကို ကျော်သွားနိုင်ပါသည်။ "အသံထွက် ပြင်မည်" တွင် မြန်မာလို အစားထိုးပါ' });
@@ -403,9 +478,10 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream }) {
         pcm = await synth.synthesize(u.text);
       }
       pcm = Float32Array.from(pcm);
-      remember(key, pcm);
+      if (pcm.length) remember(key, pcm);
     }
-    u.pcm = shapeVoice(trimSilence(pcm), v.semitones, speed * (v.tempo || 1));
+    // Equal peak level, so a Burmese and an English voice sound balanced inside one sentence.
+    u.pcm = normalizePeak(Float32Array.from(shapeVoice(trimSilence(pcm), v.semitones, speed * (v.tempo || 1))), 0.85);
     flushStream();
     doneChars += u.text.length;
     post({ type: 'progress', id, done: ++n, total: speakable.length, chars: doneChars, totalChars });

@@ -41,7 +41,6 @@
     @keyframes eq { 0%,100%{transform:scaleY(1)} 50%{transform:scaleY(.5)} }
     @media (prefers-reduced-motion:reduce){ .wv{animation:none} }
     input[type=range]{ accent-color:var(--red); }
-    #wave{ touch-action:pan-y; }
     .count-box { margin-left:auto; display:inline-flex; align-items:center; gap:.4rem; border-radius:.6rem; border:1px solid var(--line); background:#101013; padding:.25rem .7rem; font-size:.8rem; color:#a1a1aa; }
     .count-box b { min-width:1.5ch; text-align:right; color:var(--red2); font-variant-numeric:tabular-nums; }
   </style>
@@ -182,33 +181,14 @@
       </div>
 
       <section id="player" class="card hidden">
-        <canvas id="wave" class="h-14 w-full cursor-pointer"></canvas>
+        <audio id="player-audio" controls class="w-full"></audio>
         <div class="mt-2 flex flex-wrap items-center gap-2">
-          <button id="play" class="h-10 w-10 flex-none rounded-full bg-red-500 text-white" aria-label="Play / Pause">▶</button>
-          <span class="text-xs text-zinc-400"><span id="time">0:00 / 0:00</span> · <span id="took"></span></span>
+          <span id="took" class="text-xs text-zinc-400"></span>
           <span class="ml-auto flex gap-1.5">
             <button id="save-wav" class="btn">⬇ WAV ဒေါင်းလုပ်</button>
             <button id="share" class="btn">↗ Share</button>
           </span>
         </div>
-        <details id="clip-box" class="mt-2 rounded-xl border border-zinc-700 p-2.5 text-sm">
-          <summary class="cursor-pointer text-zinc-300">✂ Clip ဖြတ်မည် — လိုတဲ့အပိုင်းပဲ ဒေါင်းလုပ်</summary>
-          <p class="mt-2 text-[11px] leading-snug text-zinc-400">Waveform ပေါ်က အနီရောင် လက်ကိုင် နှစ်ခုကို ဆွဲပါ၊ (သို့) အချိန်ကို ရိုက်ထည့်ပါ။ အသံဖွင့်ထားရင်း <b>[</b> / <b>]</b> ကိုနှိပ်ရင် ယခုအချိန်ကို စမှတ်/ဆုံးမှတ် လုပ်ပေးပါတယ်။ − / + က ၀.၀၅ စက္ကန့်စီ ရွှေ့ပါတယ်။</p>
-          <div class="mt-2 space-y-2">
-            <div class="flex flex-wrap items-center gap-1.5"><span class="w-16 text-xs text-zinc-400">စမည်</span>
-              <input id="clip-start" type="number" min="0" step="0.01" class="w-24 rounded-lg bg-zinc-800 p-1.5 text-zinc-100" aria-label="စမည့်အချိန် (စက္ကန့်)">
-              <button type="button" data-clip-nudge="start" data-d="-0.05" class="btn px-2" aria-label="−0.05 s">−</button><button type="button" data-clip-nudge="start" data-d="0.05" class="btn px-2" aria-label="+0.05 s">+</button><button type="button" data-clip-mark="start" class="btn px-2" aria-label="ယခုအချိန်ကို စမှတ်လုပ်မည်">[</button></div>
-            <div class="flex flex-wrap items-center gap-1.5"><span class="w-16 text-xs text-zinc-400">ဆုံးမည်</span>
-              <input id="clip-end" type="number" min="0" step="0.01" class="w-24 rounded-lg bg-zinc-800 p-1.5 text-zinc-100" aria-label="ဆုံးမည့်အချိန် (စက္ကန့်)">
-              <button type="button" data-clip-nudge="end" data-d="-0.05" class="btn px-2" aria-label="−0.05 s">−</button><button type="button" data-clip-nudge="end" data-d="0.05" class="btn px-2" aria-label="+0.05 s">+</button><button type="button" data-clip-mark="end" class="btn px-2" aria-label="ယခုအချိန်ကို ဆုံးမှတ်လုပ်မည်">]</button></div>
-          </div>
-          <p id="clip-info" class="mt-2 text-xs text-zinc-400"></p>
-          <div class="mt-2 flex flex-wrap gap-1.5">
-            <button id="clip-play" class="btn">▶ Clip နားထောင်မည်</button>
-            <button id="clip-save" class="btn">⬇ Clip WAV ဒေါင်းလုပ်</button>
-            <button id="clip-reset" class="btn">↺ အားလုံးပြန်ရွေး</button>
-          </div>
-        </details>
       </section>
 
       <details class="card text-sm">
@@ -216,6 +196,13 @@
         <div class="mt-2 space-y-2">
           <label class="flex items-center gap-2"><input id="autoplay" type="checkbox" checked class="h-4 w-4 accent-red-500"> ▶ ထုတ်ရင်းနားထောင်မည်</label>
           <label class="flex items-center gap-2"><input id="threads" type="checkbox" class="h-4 w-4 accent-red-500"> ⚡ Multi-thread <span id="cores" class="text-zinc-500"></span></label>
+          <label class="flex flex-wrap items-center gap-2">English စာလုံး
+            <select id="english-mode" class="min-w-0 rounded-lg bg-zinc-800 p-1.5">
+              <option value="auto">အလိုအလျောက် (မြန်မာစာလုံးပြောင်း + English အသံ)</option>
+              <option value="burmese">မြန်မာအသံထွက်သာ (စာရင်းထဲပါတာ)</option>
+              <option value="english">English အသံဖြင့် အကုန်ဖတ်</option>
+            </select>
+          </label>
           <label class="flex items-center gap-2">Backend
             <select id="backend" class="rounded-lg bg-zinc-800 p-1.5">
               <option value="wasm">WASM (အကြံပြု)</option>

@@ -351,7 +351,7 @@ function buildSegments() {
 /* ───────────── Generate & player ───────────── */
 
 let wavBlob = null, peaks = null;
-const audio = new Audio();
+const audio = $('#player-audio');
 
 /* The last generated audio is kept in IndexedDB so it survives a page refresh. */
 const LAST = '__last__';
@@ -363,29 +363,26 @@ function showResult({ blob, peaks: pk, seconds, took }) {
   peaks = pk;
   URL.revokeObjectURL(audio.src);
   audio.src = URL.createObjectURL(wavBlob);
-  audio.dataset.seconds = seconds;
-  resetClip();
   $('#took').textContent = took ? `⏱ ထုတ်ချိန် ${took} s` : '';
   $('#player').classList.remove('hidden');
-  drawWave();
-  $('#time').textContent = `0:00 / ${clock(seconds)}`;
 }
 
 async function restoreLast() {
   const rec = await loadSample(LAST);
-  if (rec?.blob && rec.peaks) showResult(rec);
+  if (rec?.blob) showResult(rec);
 }
 
 async function synthesize(segments, speed, stream = false) {
   let started = 0, first = 0;
-  const res = await call('tts', { segments, speed, stream, dictionary: store.get('dict', []) },
+  const res = await call('tts', { segments, speed, stream, english: $('#english-mode').value, dictionary: store.get('dict', []) },
     (p) => {
-      const { done, total } = p;
       liveProgress(p);
+      // Progress follows the amount of text rendered, so long sentences count for more than short ones.
+      const frac = p.totalChars ? p.chars / p.totalChars : p.done / p.total;
       // Time the pace from the first progress message so model loading is not counted.
-      if (!started) { started = performance.now(); first = done; }
-      const left = done > first ? Math.ceil(((performance.now() - started) / 1000 / (done - first)) * (total - done)) : 0;
-      setBar('tts', (100 * done) / total, `အသံထုတ်နေသည်… ${done}/${total}${left ? ` · ခန့်မှန်း ${clock(left)} ကျန်` : ''}`);
+      if (!started) { started = performance.now(); first = frac; }
+      const left = frac > first ? Math.ceil(((performance.now() - started) / 1000 / (frac - first)) * (1 - frac)) : 0;
+      setBar('tts', 100 * frac, `အသံထုတ်နေသည်… ${Math.round(100 * frac)}%${left ? ` · ခန့်မှန်း ${clock(left)} ကျန်` : ''}`);
     });
   return { ...res, blob: new Blob([res.wav], { type: 'audio/wav' }) };
 }
@@ -511,26 +508,7 @@ async function makeSamples() {
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-function drawWave() {
-  if (!peaks) return;
-  const c = $('#wave'), ctx = c.getContext('2d');
-  c.width = c.clientWidth * devicePixelRatio;
-  c.height = c.clientHeight * devicePixelRatio;
-  const progress = audio.currentTime / (Number(audio.dataset.seconds) || 1);
-  const bars = Math.floor(c.width / (4 * devicePixelRatio));
-  for (let i = 0; i < bars; i++) {
-    const h = Math.max(2, peaks[Math.floor((i / bars) * peaks.length)] * c.height);
-    ctx.fillStyle = i / bars < progress ? '#34d399' : '#475569';
-    ctx.fillRect(i * 4 * devicePixelRatio, (c.height - h) / 2, 2 * devicePixelRatio, h);
-  }
-  drawClipOverlay(c, ctx);
-}
-audio.ontimeupdate = () => {
-  $('#time').textContent = `${clock(audio.currentTime)} / ${clock(Number(audio.dataset.seconds) || 0)}`;
-  drawWave();
-};
-audio.onplay = () => { stopLive(); stopPreview(); $('#play').textContent = '⏸'; };
-audio.onpause = audio.onended = () => { $('#play').textContent = '▶'; };
+audio.onplay = () => { stopLive(); stopPreview(); };
 
 async function share() {
   if (!wavBlob) return;
@@ -1067,134 +1045,6 @@ function initClone() {
   }).catch(() => {});
 }
 
-/* ───────────── Clip tools: cut the generated audio and download only that part ───────────── */
-
-let clipSel = { start: 0, end: 0 }; // seconds
-let clipPlaying = false, dragHandle = null, dragMoved = false;
-const audioLen = () => Number(audio.dataset.seconds) || 0;
-const fmtT = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
-
-function syncClipUI() {
-  $('#clip-start').value = clipSel.start.toFixed(2);
-  $('#clip-end').value = clipSel.end.toFixed(2);
-  $('#clip-info').textContent = `ရွေးထားသည်: ${fmtT(clipSel.start)} → ${fmtT(clipSel.end)} · ${(clipSel.end - clipSel.start).toFixed(2)} s`;
-}
-
-function resetClip() {
-  clipSel = { start: 0, end: audioLen() };
-  syncClipUI();
-}
-
-function setClip(which, t) {
-  const total = audioLen();
-  if (!total) return;
-  t = Math.max(0, Math.min(total, Number(t) || 0));
-  const MIN = Math.min(0.05, total / 2);
-  if (which === 'start') clipSel.start = Math.min(t, clipSel.end - MIN);
-  else clipSel.end = Math.max(t, clipSel.start + MIN);
-  clipSel.start = Math.max(0, clipSel.start);
-  clipSel.end = Math.min(total, clipSel.end);
-  syncClipUI();
-  drawWave();
-}
-
-/** Dim everything outside the selection and, while the clip panel is open, draw the two handles. */
-function drawClipOverlay(c, ctx) {
-  const total = audioLen();
-  if (!total) return;
-  const open = $('#clip-box').open;
-  const full = clipSel.start <= 0.005 && clipSel.end >= total - 0.005;
-  if (!open && full) return;
-  const x0 = (clipSel.start / total) * c.width, x1 = (clipSel.end / total) * c.width;
-  ctx.fillStyle = 'rgba(10,10,12,.62)';
-  ctx.fillRect(0, 0, x0, c.height);
-  ctx.fillRect(x1, 0, c.width - x1, c.height);
-  if (!open) return;
-  const w = 3 * devicePixelRatio, r = 6 * devicePixelRatio;
-  ctx.fillStyle = '#ff3b30';
-  for (const x of [x0, x1]) {
-    ctx.fillRect(x - w / 2, 0, w, c.height);
-    ctx.beginPath();
-    ctx.arc(x, r, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function playClip() {
-  if (!wavBlob) return;
-  audio.currentTime = clipSel.start;
-  clipPlaying = true;
-  audio.play().catch(() => { clipPlaying = false; });
-  const tick = () => {
-    if (!clipPlaying) return;
-    if (audio.paused) { clipPlaying = false; return; }
-    if (audio.currentTime >= clipSel.end) {
-      audio.pause();
-      audio.currentTime = clipSel.end;
-      clipPlaying = false;
-      return;
-    }
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
-}
-
-/** Cut [start, end] out of the generated WAV (16-bit mono, as written by the worker) and download it. */
-async function saveClipWav() {
-  if (!wavBlob) return;
-  const dv = new DataView(await wavBlob.arrayBuffer());
-  const rate = dv.getUint32(24, true);
-  const total = (dv.byteLength - 44) >> 1;
-  const a = Math.max(0, Math.round(clipSel.start * rate)), b = Math.min(total, Math.round(clipSel.end * rate));
-  if (b - a < rate * 0.05) return toast('Clip တိုလွန်းသည်');
-  const out = new Float32Array(b - a);
-  for (let i = 0; i < out.length; i++) out[i] = dv.getInt16(44 + (a + i) * 2, true) / 32768;
-  const fade = Math.min(Math.round(rate * 0.005), out.length >> 1); // 5 ms fade so the cut does not click
-  for (let i = 0; i < fade; i++) {
-    const g = i / fade;
-    out[i] *= g;
-    out[out.length - 1 - i] *= g;
-  }
-  download(pcmToWav(out, rate), `zaw-marn-voice-clip-${clipSel.start.toFixed(2)}-${clipSel.end.toFixed(2)}.wav`);
-}
-
-function initClipTools() {
-  const wave = $('#wave');
-  const posAt = (e) => {
-    const r = wave.getBoundingClientRect();
-    return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * audioLen();
-  };
-  wave.onpointerdown = (e) => {
-    dragMoved = false;
-    if (!$('#clip-box').open || !peaks || !audioLen()) return;
-    const r = wave.getBoundingClientRect(), total = audioLen();
-    const px = (t) => r.left + (t / total) * r.width;
-    const ds = Math.abs(e.clientX - px(clipSel.start)), de = Math.abs(e.clientX - px(clipSel.end));
-    if (Math.min(ds, de) > 22) return; // not near a handle: a tap just seeks
-    dragHandle = ds <= de ? 'start' : 'end';
-    wave.setPointerCapture(e.pointerId);
-  };
-  wave.onpointermove = (e) => {
-    if (!dragHandle) return;
-    dragMoved = true;
-    setClip(dragHandle, posAt(e));
-  };
-  wave.onpointerup = wave.onpointercancel = () => { dragHandle = null; };
-
-  $('#clip-start').onchange = (e) => setClip('start', e.target.value);
-  $('#clip-end').onchange = (e) => setClip('end', e.target.value);
-  $('#clip-box').onclick = (e) => {
-    const n = e.target.closest('[data-clip-nudge]');
-    if (n) return setClip(n.dataset.clipNudge, clipSel[n.dataset.clipNudge] + Number(n.dataset.d));
-    const m = e.target.closest('[data-clip-mark]');
-    if (m) setClip(m.dataset.clipMark, audio.currentTime);
-  };
-  $('#clip-box').ontoggle = drawWave;
-  $('#clip-play').onclick = playClip;
-  $('#clip-reset').onclick = () => { resetClip(); drawWave(); };
-  $('#clip-save').onclick = saveClipWav;
-}
-
 /* ───────────── Wiring ───────────── */
 
 function onTextChange() {
@@ -1212,6 +1062,8 @@ function insertAtCursor(s) {
 
 async function init() {
   $('#threads').checked = store.get('threads', true);
+  $('#english-mode').value = store.get('english', 'auto');
+  $('#english-mode').onchange = (e) => store.set('english', e.target.value);
   startWorker();
   if (!navigator.gpu) $('#backend option[value="webgpu"]').disabled = true;
 
@@ -1270,11 +1122,6 @@ async function init() {
     jobs.clear();
     startWorker();
   };
-  $('#play').onclick = () => (audio.paused ? audio.play() : audio.pause());
-  $('#wave').onclick = (e) => {
-    if (dragMoved) { dragMoved = false; return; }
-    audio.currentTime = (e.offsetX / e.target.clientWidth) * Number(audio.dataset.seconds);
-  };
   $('#save-wav').onclick = () => wavBlob && download(wavBlob, `zaw-marn-voice-${Date.now()}.wav`);
   $('#share').onclick = share;
 
@@ -1306,7 +1153,6 @@ async function init() {
 
   $('#clear-storage').onclick = clearStorage;
   $('#make-samples').onclick = makeSamples;
-  window.addEventListener('resize', drawWave);
 
   onTextChange();
   renderDict();
@@ -1319,7 +1165,6 @@ async function init() {
   refreshHave();
   restoreLast();
   initClone();
-  initClipTools();
   setInterval(updateStorage, 15000);
   if ('serviceWorker' in navigator) {
     // sw.js adds the headers that allow multi-threading; they apply after one reload.
