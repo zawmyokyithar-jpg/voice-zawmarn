@@ -67,22 +67,39 @@ let worker;
 const jobs = new Map();
 let jobId = 0;
 
+let helpers = []; // extra single-thread workers, started for long texts (see poolTTS)
+let helperTimer;
+const HELPER_IDLE_MS = 180000;
+function terminateHelpers() {
+  clearTimeout(helperTimer);
+  helpers.forEach((h) => h.terminate());
+  helpers = [];
+  jobs.forEach((j, id) => { if (j.onUnit) jobs.delete(id); });
+}
+
 function startWorker() {
-  worker = new Worker('worker.js', { type: 'module', name: $('#threads').checked ? 'multi-thread' : 'single-thread' });
-  worker.onmessage = ({ data }) => {
+  terminateHelpers();
+  worker = spawn($('#threads').checked ? 'multi-thread' : 'single-thread');
+}
+
+function spawn(name) {
+  const w = new Worker('worker.js', { type: 'module', name });
+  w.onmessage = ({ data }) => {
     if (data.type === 'download') return showDownload(data);
     if (data.type === 'warn') return toast(data.message);
     const job = jobs.get(data.id);
     if (!job) return;
     if (data.type === 'progress') return job.onProgress?.(data);
+    if (data.type === 'unit') return job.onUnit?.(data);
     if (data.type === 'chunk') return playChunk(data.pcm);
     jobs.delete(data.id);
     data.type === 'done' ? job.resolve(data) : job.reject(new Error(data.message));
   };
-  worker.onerror = (e) => {
+  w.onerror = (e) => {
     jobs.forEach((j) => j.reject(new Error(e.message || 'Worker failed to start')));
     jobs.clear();
   };
+  return w;
 }
 
 /* Play sentences as soon as they are rendered. */
@@ -139,13 +156,14 @@ function stopLive() {
   $('#stop-live').classList.add('hidden');
 }
 
-function call(type, payload = {}, onProgress) {
+function callOn(w, type, payload = {}, handlers = {}) {
   return new Promise((resolve, reject) => {
     const id = ++jobId;
-    jobs.set(id, { resolve, reject, onProgress });
-    worker.postMessage({ type, id, backend: $('#backend').value, ...payload });
+    jobs.set(id, { resolve, reject, ...handlers });
+    w.postMessage({ type, id, backend: $('#backend').value, ...payload });
   });
 }
+const call = (type, payload, onProgress) => callOn(worker, type, payload, { onProgress });
 
 /* ───────────── UI helpers ───────────── */
 
@@ -374,7 +392,7 @@ async function restoreLast() {
 
 async function synthesize(segments, speed, stream = false) {
   let started = 0, first = 0;
-  const res = await call('tts', { segments, speed, stream, english: $('#english-mode').value, dictionary: store.get('dict', []) },
+  const res = await runTTSJob({ segments, speed, stream, english: $('#english-mode').value, dictionary: store.get('dict', []) },
     (p) => {
       liveProgress(p);
       // Progress follows the amount of text rendered, so long sentences count for more than short ones.
@@ -384,7 +402,149 @@ async function synthesize(segments, speed, stream = false) {
       const left = frac > first ? Math.ceil(((performance.now() - started) / 1000 / (frac - first)) * (1 - frac)) : 0;
       setBar('tts', 100 * frac, `အသံထုတ်နေသည်… ${Math.round(100 * frac)}%${left ? ` · ခန့်မှန်း ${clock(left)} ကျန်` : ''}`);
     });
-  return { ...res, blob: new Blob([res.wav], { type: 'audio/wav' }) };
+  return res.blob ? res : { ...res, blob: new Blob([res.wav], { type: 'audio/wav' }) };
+}
+
+/* ───────────── Long texts: several workers render sentences at the same time ─────────────
+ * One worker renders sentence after sentence. For a long text the page asks one worker for a "plan"
+ * (sentences, voices, styles), hands batches of sentences to several workers and joins the audio in reading order.
+ * Every worker keeps its own copy of the voice model in memory, so phones get fewer workers (⚙ settings).
+ */
+const POOL_MIN_CHARS = 400;
+const OUT_RATE = 24000;
+let cancelEpoch = 0;
+
+function poolSize() {
+  if ($('#backend').value === 'webgpu') return 1; // one GPU session is enough
+  const pick = store.get('workers', 'auto');
+  if (pick !== 'auto') return Math.max(1, Math.min(6, Number(pick) || 1));
+  const cores = navigator.hardwareConcurrency || 2;
+  const small = (navigator.deviceMemory || 4) <= 4 || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  return Math.max(1, Math.min(small ? 2 : 4, Math.floor(cores / 2)));
+}
+
+const cancelAll = () => {
+  cancelEpoch++;
+  [worker, ...helpers].forEach((w) => w.postMessage({ type: 'cancel' }));
+};
+
+function runTTSJob(payload, onProgress) {
+  const n = poolSize();
+  const chars = payload.segments.reduce((s, g) => s + g.text.length, 0);
+  return n > 1 && chars >= POOL_MIN_CHARS ? poolTTS(payload, onProgress, n) : call('tts', payload, onProgress);
+}
+
+function joinPcm(parts) {
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+function peakNormalize(x, target = 0.92) {
+  let peak = 0;
+  for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
+  if (peak < 1e-4) return x;
+  const g = Math.min(target / peak, 8);
+  for (let i = 0; i < x.length; i++) x[i] *= g;
+  return x;
+}
+
+async function poolTTS(payload, onProgress, n) {
+  const { segments, speed, stream, english, dictionary } = payload;
+  const epoch = cancelEpoch;
+  const stopped = () => { if (epoch !== cancelEpoch) throw new Error('cancelled'); };
+
+  const { units } = await call('plan', { segments, dictionary, english });
+  stopped();
+  units.forEach((u, i) => { u.idx = i; });
+  const todo = units.filter((u) => u.text);
+  if (!todo.length) return call('tts', payload, onProgress); // the single worker reports "no text"
+
+  // Download each model once, here, so the workers do not all download it at the same time.
+  const need = new Set();
+  for (const u of todo) {
+    const v = u.voice;
+    const key = v.engine === 'kokoro' ? 'kokoro' : v.files ? null : (v.base || v.key);
+    if (key && !have.has(key)) need.add(key);
+  }
+  for (const key of need) {
+    try { await call('prefetch', { model: key }); }
+    catch (e) { if (key !== 'kokoro' || e.message === 'cancelled') throw e; } // without Kokoro, English words are skipped
+    stopped();
+  }
+  if (need.size) await refreshHave();
+
+  await call('release'); // the first worker is idle now; give its memory back
+  clearTimeout(helperTimer);
+  while (helpers.length < n) helpers.push(spawn('single-thread'));
+  const crew = helpers.slice(0, n);
+
+  // Batches: the first ones are small so every worker starts at once and sound begins early.
+  // One batch never mixes two models, so a worker does not reload a model inside a batch.
+  const groupOf = (u) => u.host || (u.voice.engine === 'kokoro' ? 'kokoro' : u.voice.key);
+  const batches = [];
+  for (const g of new Set(todo.map(groupOf))) {
+    let cur = [], size = 0;
+    for (const u of todo) {
+      if (groupOf(u) !== g) continue;
+      cur.push(u);
+      size += u.text.length;
+      if (size >= (batches.length < n ? 120 : 400)) { batches.push(cur); cur = []; size = 0; }
+    }
+    if (cur.length) batches.push(cur);
+  }
+
+  const total = todo.length;
+  const totalChars = todo.reduce((s, u) => s + u.text.length, 0);
+  let done = 0, doneChars = 0, sent = 0;
+  const gap = new Float32Array(Math.round((OUT_RATE * 0.2) / speed));
+  const gapAfter = (i) => (units[i + 1]?.text && !units[i + 1].noGap ? [gap] : []);
+  const silence = (s) => new Float32Array(Math.round(OUT_RATE * s));
+  // Hand finished audio to the live player in reading order, even though batches finish in any order.
+  const flush = () => {
+    for (; sent < units.length; sent++) {
+      const u = units[sent];
+      if (u.text && !u.pcm) return;
+      playChunk(u.pause !== undefined ? silence(u.pause) : joinPcm([u.pcm, ...gapAfter(sent)]));
+    }
+  };
+  const onUnit = ({ i, pcm }) => {
+    units[i].pcm = pcm;
+    done++;
+    doneChars += units[i].text.length;
+    onProgress?.({ done, total, chars: doneChars, totalChars });
+    if (stream) flush();
+  };
+
+  const queue = [...batches];
+  try {
+    await Promise.all(crew.map(async (w) => {
+      for (let b; (b = queue.shift());) {
+        stopped();
+        await callOn(w, 'tts', { units: b, raw: true, speed, english }, { onUnit });
+      }
+    }));
+  } catch (e) {
+    queue.length = 0;
+    cancelAll(); // stop the workers that are still busy
+    if (e.message !== 'cancelled') terminateHelpers(); else helperTimer = setTimeout(terminateHelpers, HELPER_IDLE_MS);
+    throw e;
+  }
+  helperTimer = setTimeout(terminateHelpers, HELPER_IDLE_MS); // free the models' memory when nothing is generated for a while
+
+  const parts = [];
+  units.forEach((u, i) => {
+    if (u.pause !== undefined) parts.push(silence(u.pause));
+    else parts.push(u.pcm, ...gapAfter(i));
+  });
+  const samples = peakNormalize(joinPcm(parts));
+  const peaks = new Float32Array(400);
+  for (let i = 0; i < samples.length; i++) {
+    const b = Math.floor((i * peaks.length) / samples.length);
+    peaks[b] = Math.max(peaks[b], Math.abs(samples[i]));
+  }
+  return { blob: pcmToWav(samples, OUT_RATE), peaks, seconds: samples.length / OUT_RATE };
 }
 
 let busy = false;
@@ -420,6 +580,7 @@ const generate = () => guarded(async () => {
   const took = lap();
   info.textContent = `✓ ${took} s`;
   showResult({ blob: res.blob, peaks: res.peaks, seconds: res.seconds, took });
+  if (Number(took) > 0) $('#took').textContent += ` · ${Math.round([...$('#text').value].length / Number(took))} စာလုံး/s`;
   saveLast(res.blob, res.peaks, res.seconds, took);
   refreshHave().then(warmSamples);
 });
@@ -1064,6 +1225,8 @@ async function init() {
   $('#threads').checked = store.get('threads', true);
   $('#english-mode').value = store.get('english', 'auto');
   $('#english-mode').onchange = (e) => store.set('english', e.target.value);
+  $('#workers').value = store.get('workers', 'auto');
+  $('#workers').onchange = (e) => store.set('workers', e.target.value);
   startWorker();
   if (!navigator.gpu) $('#backend option[value="webgpu"]').disabled = true;
 
@@ -1113,7 +1276,7 @@ async function init() {
   $('#ref-file').onchange = async (e) => { await addReference(e.target.files[0]); e.target.value = ''; };
 
   $('#generate').onclick = generate;
-  $('#cancel').onclick = () => { stopLive(); worker.postMessage({ type: 'cancel' }); };
+  $('#cancel').onclick = () => { stopLive(); cancelAll(); };
   $('#stop-live').onclick = stopLive;
   $('#threads').onchange = () => {
     store.set('threads', $('#threads').checked);
