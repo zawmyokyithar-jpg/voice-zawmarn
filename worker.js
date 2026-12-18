@@ -41,7 +41,7 @@ self.onmessage = ({ data }) => {
   // Jobs run one at a time: ONNX sessions are not re-entrant.
   queue = queue.then(async () => {
     try {
-      const handler = { tts: runTTS, stt: runSTT, analyze: runAnalyze, prefetch: runPrefetch, release: releaseAll }[data.type];
+      const handler = { tts: runTTS, plan: runPlan, stt: runSTT, analyze: runAnalyze, prefetch: runPrefetch, release: releaseAll }[data.type];
       const result = await handler(data);
       post({ type: 'done', id: data.id, ...(result || {}) }, result?.wav ? [result.wav] : []);
     } catch (err) {
@@ -458,8 +458,8 @@ function medianPitch(x, rate) {
 
 /* ───────────── TTS job ───────────── */
 
-async function runTTS({ id, segments, dictionary, speed, backend, stream, english = 'auto' }) {
-  cancelled = false;
+/** Text → units: sentences, pauses, which voice reads each and in which style. Nothing is rendered here. */
+function buildUnits(segments, dictionary, english) {
   const units = [];
   for (const seg of segments) {
     for (const chunk of parseStyles(seg.text)) for (const part of parsePauses(chunk.text)) {
@@ -475,6 +475,14 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream, englis
       }
     }
   }
+  return units;
+}
+
+/* Normally one call renders a whole text. With `units` + `raw` it renders only those units (a batch made by the
+ * page from runPlan) and posts every finished unit as { type: 'unit' }; the page joins them from several workers. */
+async function runTTS({ id, segments, dictionary, speed, backend, stream, english = 'auto', units: given, raw }) {
+  cancelled = false;
+  const units = given || buildUnits(segments, dictionary, english);
   const speakable = units.filter((u) => u.text);
   if (!speakable.length) throw new Error('ဖတ်ရန် စာသား မရှိပါ');
   if (stream) { // a short first piece means sound starts sooner
@@ -549,11 +557,13 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream, englis
     const shaped = Float32Array.from(shapeVoice(trimSilence(pcm), (v.semitones || 0) + st.semitones, speed * (v.tempo || 1) * st.tempo));
     if (st.tremolo) tremolo(shaped, st.tremolo[0], st.tremolo[1]);
     u.pcm = normalizePeak(shaped, st.peak);
+    if (raw) post({ type: 'unit', id, i: u.idx, pcm: u.pcm }, [u.pcm.buffer]);
     flushStream();
     doneChars += u.text.length;
     post({ type: 'progress', id, done: ++n, total: speakable.length, chars: doneChars, totalChars });
   }
   flushStream(); // trailing pauses
+  if (raw) return {}; // the page joins the units itself
 
   const out = [];
   units.forEach((u, i) => {
@@ -569,6 +579,10 @@ async function runTTS({ id, segments, dictionary, speed, backend, stream, englis
     peaks[b] = Math.max(peaks[b], Math.abs(samples[i]));
   }
   return { wav: encodeWav(samples, RATE), peaks, seconds: samples.length / RATE };
+}
+
+async function runPlan({ segments, dictionary, english = 'auto' }) {
+  return { units: buildUnits(segments, dictionary, english) };
 }
 
 async function runAnalyze({ samples, rate }) {
